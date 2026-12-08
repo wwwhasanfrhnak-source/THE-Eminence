@@ -7,6 +7,8 @@ from datetime import datetime
 from electrocalc.config import constants as C
 from electrocalc.core import tasks as tasks_module
 from electrocalc.core import projects as proj
+from electrocalc.ui.design_system import fit_dialog, icon_button, pill_button
+from electrocalc.ui.premium_components import harmonize_dialog
 from electrocalc.ui.scrollable_frame import ScrollableFrame
 
 
@@ -17,9 +19,15 @@ class TasksTab(ScrollableFrame):
         self.build_ui()
         self.refresh()
 
-    def _is_admin(self):
-        return (self.app.current_user
-                and self.app.current_user["role"] == "admin")
+    def _can(self, permission):
+        user = getattr(self.app, "current_user", None)
+        if not user:
+            return False
+        from electrocalc.auth import permissions as perms_module
+        return perms_module.has_permission(user, permission)
+
+    def _can_see_all(self):
+        return self._can("tasks.edit")
 
     def build_ui(self):
         p = self.inner
@@ -35,17 +43,14 @@ class TasksTab(ScrollableFrame):
         bar = ttk.Frame(p)
         bar.pack(fill="x", pady=(0, 12))
 
-        ttk.Button(bar, text="+ تسک جدید",
-                   command=self._new).pack(side="left")
-        ttk.Button(bar, text="✏️ ویرایش",
-                   command=self._edit).pack(side="left", padx=8)
-        ttk.Button(bar, text="✅ تغییر وضعیت (انجام شد/نشد)",
-                   command=self._toggle).pack(side="left")
-        if self._is_admin():
-            ttk.Button(bar, text="🗑 حذف",
-                       command=self._delete).pack(side="left", padx=8)
-        ttk.Button(bar, text="🔄 بروزرسانی",
-                   command=self.refresh).pack(side="left")
+        if self._can("tasks.create"):
+            icon_button(bar, "add", self._new).pack(side="left")
+        if self._can("tasks.edit"):
+            icon_button(bar, "edit", self._edit).pack(side="left", padx=8)
+            icon_button(bar, "approve", self._toggle).pack(side="left")
+        if self._can("tasks.delete"):
+            icon_button(bar, "delete", self._delete).pack(side="left", padx=8)
+        icon_button(bar, "refresh", self.refresh).pack(side="left")
 
         # ===== فیلترها =====
         filters = ttk.LabelFrame(p, text="🔍 فیلتر", padding=10)
@@ -64,7 +69,7 @@ class TasksTab(ScrollableFrame):
                                   lambda e: self.refresh())
 
         # کاربر
-        if self._is_admin():
+        if self._can_see_all():
             ttk.Label(filters, text="کاربر:",
                       font=C.FONT_BODY).pack(side="right", padx=(0, 5))
             self.filter_user = StringVar(value="همه")
@@ -124,7 +129,7 @@ class TasksTab(ScrollableFrame):
 
     def refresh(self):
         # پروژه‌ها
-        if self._is_admin():
+        if self._can_see_all():
             projects = proj.list_projects()
         else:
             user = (self.app.current_user["username"]
@@ -135,7 +140,7 @@ class TasksTab(ScrollableFrame):
         self.project_combo["values"] = proj_display
 
         # کاربران
-        if self._is_admin():
+        if self._can_see_all():
             users = ["همه"] + [u["username"]
                                 for u in tasks_module.get_active_users()]
             self.user_combo["values"] = users
@@ -149,7 +154,7 @@ class TasksTab(ScrollableFrame):
                 pass
 
         user_filter = None
-        if not self._is_admin() and self.app.current_user:
+        if not self._can_see_all() and self.app.current_user:
             user_filter = self.app.current_user["username"]
         elif self.filter_user and self.filter_user.get() != "همه":
             user_filter = self.filter_user.get()
@@ -209,6 +214,9 @@ class TasksTab(ScrollableFrame):
         return int(s[0])
 
     def _new(self):
+        if not self._can("tasks.create"):
+            messagebox.showerror("دسترسی", "مجوز ایجاد وظیفه را ندارید.")
+            return
         projects = proj.list_projects()
         if not projects:
             messagebox.showwarning("هشدار",
@@ -219,6 +227,9 @@ class TasksTab(ScrollableFrame):
                                 if self.app.current_user else ""))
 
     def _edit(self):
+        if not self._can("tasks.edit"):
+            messagebox.showerror("دسترسی", "مجوز ویرایش وظیفه را ندارید.")
+            return
         tid = self._selected_id()
         if not tid:
             return
@@ -226,6 +237,9 @@ class TasksTab(ScrollableFrame):
                     task_id=tid)
 
     def _toggle(self):
+        if not self._can("tasks.edit"):
+            messagebox.showerror("دسترسی", "مجوز تغییر وضعیت وظیفه را ندارید.")
+            return
         tid = self._selected_id()
         if not tid:
             return
@@ -233,6 +247,9 @@ class TasksTab(ScrollableFrame):
         self.refresh()
 
     def _delete(self):
+        if not self._can("tasks.delete"):
+            messagebox.showerror("دسترسی", "مجوز حذف وظیفه را ندارید.")
+            return
         tid = self._selected_id()
         if not tid:
             return
@@ -252,12 +269,13 @@ class TaskDialog:
 
         self.win = tk.Toplevel(parent)
         self.win.title("تسک جدید" if not task_id else "ویرایش تسک")
-        self.win.geometry("500x560")
+        fit_dialog(self.win, 500, 560, parent)
         self.win.configure(bg=C.COLOR_BG)
         self.win.transient(parent)
         self.win.grab_set()
 
         self._build_ui()
+        harmonize_dialog(self.win)
         if task_id:
             self._load()
 
@@ -354,10 +372,9 @@ class TaskDialog:
         # دکمه‌ها
         btns = tk.Frame(self.win, bg=C.COLOR_BG)
         btns.pack(pady=20)
-        ttk.Button(btns, text="💾 ذخیره",
-                   command=self._save).pack(side="left", padx=5,
-                                             ipadx=20, ipady=4)
-        ttk.Button(btns, text="انصراف",
+        pill_button(btns, "ذخیره", command=self._save).pack(side="left", padx=5,
+                                                    ipadx=20, ipady=4)
+        pill_button(btns, "انصراف",
                    command=self.win.destroy).pack(side="left", padx=5,
                                                     ipadx=20, ipady=4)
 

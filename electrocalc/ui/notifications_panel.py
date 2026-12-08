@@ -5,6 +5,7 @@ from tkinter import ttk, messagebox
 from datetime import datetime
 
 from electrocalc.core import notifications as notif_module
+from electrocalc.ui.font_system import fa, mono
 
 
 class NotificationsPanel:
@@ -33,6 +34,10 @@ class NotificationsPanel:
             x = self.parent.winfo_pointerx() - w + 20
         if y is None:
             y = self.parent.winfo_pointery() + 5
+        from electrocalc.ui.design_system import work_area
+        avail_w, avail_h = work_area(self.parent)
+        x = max(0, min(int(x), avail_w - w))
+        y = max(0, min(int(y), avail_h - h))
         self.win.geometry(f"{w}x{h}+{x}+{y}")
 
         main = tk.Frame(self.win, bg=p["card"], padx=2, pady=2)
@@ -44,14 +49,14 @@ class NotificationsPanel:
         header.pack_propagate(False)
 
         tk.Label(header, text="🔔  اعلان‌ها",
-                 font=("Segoe UI", 12, "bold"),
+                 font=fa(12, "semibold"),
                  bg=p["h_start"], fg="white",
                  anchor="e").pack(side="right", padx=15, pady=10)
 
         unread = notif_module.count_unread(self.username)
         if unread > 0:
             tk.Label(header, text=f"{unread} نخوانده",
-                     font=("Segoe UI", 9),
+                     font=fa(9, "semibold"),
                      bg=p["h_start"], fg="#ffdd00",
                      anchor="w").pack(side="left", padx=15)
 
@@ -63,14 +68,14 @@ class NotificationsPanel:
                   command=self._mark_all_read,
                   bg=p["accent"], fg="white",
                   activebackground=p["accent"],
-                  font=("Segoe UI", 9), relief="flat",
+                  font=fa(9, "semibold"), relief="flat",
                   cursor="hand2", padx=10).pack(side="right", padx=2)
 
         tk.Button(btns, text="🗑 پاک کردن همه",
                   command=self._clear_all,
                   bg=p["danger"], fg="white",
                   activebackground=p["danger"],
-                  font=("Segoe UI", 9), relief="flat",
+                  font=fa(9, "semibold"), relief="flat",
                   cursor="hand2", padx=10).pack(side="right", padx=2)
 
         # ===== لیست =====
@@ -123,7 +128,7 @@ class NotificationsPanel:
         notifs = notif_module.list_notifications(self.username, limit=50)
         if not notifs:
             tk.Label(inner, text="📭 هیچ اعلانی وجود ندارد",
-                     font=("Segoe UI", 10),
+                     font=fa(10, "regular"),
                      bg=p["card"], fg=p["muted"],
                      pady=40).pack()
         else:
@@ -157,7 +162,7 @@ class NotificationsPanel:
         body.pack(side="right", fill="both", expand=True,
                   padx=10, pady=8)
 
-        title_font = ("Segoe UI", 10, "bold" if is_unread else "normal")
+        title_font = fa(10, "semibold" if is_unread else "regular")
         tk.Label(body, text=notif["title"],
                  font=title_font, bg=bg_color,
                  fg=p["text"], anchor="e",
@@ -166,7 +171,7 @@ class NotificationsPanel:
 
         if notif["message"]:
             tk.Label(body, text=notif["message"][:120],
-                     font=("Segoe UI", 9),
+                     font=fa(9, "regular"),
                      bg=bg_color, fg=p["muted"],
                      anchor="e", wraplength=320,
                      justify="right").pack(anchor="e", fill="x")
@@ -181,13 +186,13 @@ class NotificationsPanel:
         foot.pack(fill="x")
 
         tk.Label(foot, text=time_str,
-                 font=("Segoe UI", 8),
+                 font=mono(8, "regular"),
                  bg=bg_color, fg=p["muted"],
                  anchor="w").pack(side="left")
 
         # دکمه حذف
         del_btn = tk.Label(foot, text="🗑",
-                            font=("Segoe UI", 10),
+                            font=("Segoe UI Emoji", 10),
                             bg=bg_color, fg=p["muted"],
                             cursor="hand2", padx=4)
         del_btn.pack(side="left", padx=4)

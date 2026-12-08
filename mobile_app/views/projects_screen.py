@@ -8,7 +8,7 @@ from kivy.uix.scrollview import ScrollView
 from kivymd.uix.boxlayout import MDBoxLayout
 from kivymd.uix.button import MDFlatButton, MDRaisedButton, MDIconButton
 from kivymd.uix.card import MDCard
-from kivymd.uix.dialog import MDDialog
+from core.zoom import ZoomDialog as MDDialog
 from kivymd.uix.label import MDLabel
 from kivymd.uix.textfield import MDTextField
 
@@ -19,10 +19,20 @@ from rtl import rtl
 
 STATUS_COLORS = {
     "planned": (0.851, 0.467, 0.024, 1),
+    "planning": (0.851, 0.467, 0.024, 1),
+    "paused": (0.455, 0.498, 0.475, 1),
     "in_progress": (0.220, 0.404, 0.910, 1),
     "done": (0.086, 0.639, 0.404, 1),
     "cancelled": (0.859, 0.196, 0.251, 1),
 }
+
+# Windows (core) uses planning/paused; Android uses planned. Show both in
+# Persian instead of falling back to the raw English key on synced rows.
+STATUS_LABELS = dict(database.PROJECT_STATUSES)
+STATUS_LABELS.update({
+    "planning": "در برنامه‌ریزی",
+    "paused": "متوقف",
+})
 
 
 class ProjectsPanel(MDBoxLayout):
@@ -230,12 +240,13 @@ class ProjectsPanel(MDBoxLayout):
         card = MDCard(
             orientation="vertical",
             size_hint_y=None,
-            height="96dp",
+            height="110dp",
             padding=("12dp", "8dp", "12dp", "8dp"),
             spacing="2dp",
             radius=[12, 12, 12, 12],
             elevation=0,
             md_bg_color=self.colors.get("card", (1, 1, 1, 1)),
+            on_release=lambda *_, r=row: self._open_project_options(r),
         )
         top = MDBoxLayout(
             orientation="horizontal",
@@ -256,7 +267,7 @@ class ProjectsPanel(MDBoxLayout):
         )
         top.add_widget(
             MDLabel(
-                text=rtl(database.PROJECT_STATUSES.get(status, status)),
+                text=rtl(STATUS_LABELS.get(status, status)),
                 font_name="Vazirmatn",
                 font_style="Caption",
                 halign="left",
@@ -282,7 +293,7 @@ class ProjectsPanel(MDBoxLayout):
         owner = row["created_by"] or "—"
         card.add_widget(
             MDLabel(
-                text=rtl(f"ثبت: {created} — {owner}"),
+                text=rtl(f"ثبت: {created} — سازنده: {owner}"),
                 font_name="Vazirmatn",
                 font_style="Caption",
                 halign="right",
@@ -292,6 +303,138 @@ class ProjectsPanel(MDBoxLayout):
             )
         )
         return card
+
+    def _open_project_options(self, row):
+        holder = {}
+        def do_edit(*_a):
+            holder["d"].dismiss()
+            self._open_edit_dialog(row)
+
+        def do_members(*_a):
+            holder["d"].dismiss()
+            self._open_members_dialog(row)
+
+        def do_delete(*_a):
+            if not self._allowed("projects.delete"):
+                self._notify("مجوز حذف پروژه را ندارید.", True)
+                return
+            database.delete_project(row["id"])
+            self._load()
+            holder["d"].dismiss()
+
+        buttons = []
+        if self._allowed("projects.members"):
+            buttons.append(
+                MDFlatButton(
+                    text=rtl("اعضای پروژه"),
+                    font_name="Vazirmatn",
+                    on_release=do_members,
+                )
+            )
+        if self._allowed("projects.edit"):
+            buttons.append(
+                MDFlatButton(
+                    text=rtl("ویرایش"),
+                    font_name="Vazirmatn",
+                    on_release=do_edit,
+                )
+            )
+        if self._allowed("projects.delete"):
+            buttons.append(
+                MDRaisedButton(
+                    text=rtl("حذف"),
+                    font_name="Vazirmatn",
+                    md_bg_color=self.colors.get("danger"),
+                    on_release=do_delete,
+                )
+            )
+        buttons.append(
+            MDFlatButton(
+                text=rtl("بستن"),
+                font_name="Vazirmatn",
+                on_release=lambda *_: holder["d"].dismiss(),
+            )
+        )
+        dialog = MDDialog(
+            title=rtl(f"پروژه: {row['name']}"),
+            text=rtl(f"مشتری: {row.get('customer') or '-'} | وضعیت: {STATUS_LABELS.get(row['status'], row['status'])}"),
+            buttons=buttons,
+        )
+        holder["d"] = dialog
+        dialog.open()
+
+    def _open_edit_dialog(self, row):
+        if not self._allowed("projects.edit"):
+            self._notify("مجوز ویرایش پروژه را ندارید.", True)
+            return
+        name_f = MDTextField(text=str(row.get("name") or ""), hint_text=rtl("نام پروژه"), mode="rectangle", font_name="Vazirmatn", size_hint_y=None, height="52dp")
+        cust_f = MDTextField(text=str(row.get("customer") or ""), hint_text=rtl("مشتری"), mode="rectangle", font_name="Vazirmatn", size_hint_y=None, height="52dp")
+        desc_f = MDTextField(text=str(row.get("description") or ""), hint_text=rtl("توضیحات"), mode="rectangle", font_name="Vazirmatn", size_hint_y=None, height="52dp")
+
+        box = MDBoxLayout(orientation="vertical", spacing="8dp", size_hint_y=None, height="190dp")
+        box.add_widget(name_f)
+        box.add_widget(cust_f)
+        box.add_widget(desc_f)
+
+        holder = {}
+        def save(*_a):
+            n = name_f.text.strip()
+            if n:
+                database.update_project(row["id"], n, customer=cust_f.text.strip(), description=desc_f.text.strip(), status=row.get("status", "in_progress"))
+                self._load()
+            holder["d"].dismiss()
+
+        dialog = MDDialog(
+            title=rtl(f"ویرایش پروژه {row['name']}"),
+            type="custom",
+            content_cls=box,
+            buttons=[
+                MDFlatButton(text=rtl("انصراف"), font_name="Vazirmatn", on_release=lambda *_: holder["d"].dismiss()),
+                MDRaisedButton(text=rtl("ذخیره"), font_name="Vazirmatn", md_bg_color=self.colors.get("accent"), on_release=save),
+            ]
+        )
+        holder["d"] = dialog
+        dialog.open()
+
+    def _open_members_dialog(self, row):
+        if not self._allowed("projects.members"):
+            self._notify("مجوز مدیریت اعضای پروژه را ندارید.", True)
+            return
+        user_f = MDTextField(hint_text=rtl("نام کاربری جهت افزودن"), mode="rectangle", font_name="Vazirmatn", size_hint_y=None, height="52dp")
+        members_label = MDLabel(text="", font_name="Vazirmatn", font_style="Caption", halign="right", size_hint_y=None, height="60dp")
+
+        def refresh_members():
+            m_list = database.list_project_members(row["id"])
+            if not m_list:
+                members_label.text = rtl("عضوی به این پروژه اختصاص داده نشده است.")
+            else:
+                unames = ", ".join(m["username"] for m in m_list)
+                members_label.text = rtl(f"اعضا: {unames}")
+
+        refresh_members()
+        box = MDBoxLayout(orientation="vertical", spacing="8dp", size_hint_y=None, height="140dp")
+        box.add_widget(user_f)
+        box.add_widget(members_label)
+
+        holder = {}
+        def add_member(*_a):
+            u = user_f.text.strip()
+            if u:
+                database.add_project_member(row["id"], u)
+                user_f.text = ""
+                refresh_members()
+
+        dialog = MDDialog(
+            title=rtl(f"اعضای پروژه {row['name']}"),
+            type="custom",
+            content_cls=box,
+            buttons=[
+                MDRaisedButton(text=rtl("+ افزودن عضو"), font_name="Vazirmatn", md_bg_color=self.colors.get("accent"), on_release=add_member),
+                MDFlatButton(text=rtl("بستن"), font_name="Vazirmatn", on_release=lambda *_: holder["d"].dismiss()),
+            ]
+        )
+        holder["d"] = dialog
+        dialog.open()
 
     def _open_add_dialog(self, *_args):
         if not self._allowed("projects.create"):

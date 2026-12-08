@@ -6,6 +6,8 @@ from tkinter import ttk, messagebox, filedialog, StringVar
 
 from electrocalc.config import constants as C
 from electrocalc.core import backup as bk
+from electrocalc.ui.design_system import icon_button, refresh_button
+from electrocalc.ui.premium_components import PageHeader
 from electrocalc.ui.scrollable_frame import ScrollableFrame
 
 
@@ -20,12 +22,9 @@ class BackupTab(ScrollableFrame):
     def build_ui(self):
         p = self.inner
 
-        ttk.Label(p, text="💾  پشتیبان و بازیابی",
-                  font=C.FONT_TITLE,
-                  foreground=C.COLOR_HEADER_BG).pack(anchor="w", pady=(0, 6))
-        ttk.Label(p, text="ساخت، بازیابی، حذف و مدیریت پشتیبان‌ها",
-                  font=C.FONT_BODY,
-                  foreground=C.COLOR_MUTED).pack(anchor="w", pady=(0, 15))
+        header = PageHeader(p, self.app.palette, title="پشتیبان و بازیابی",
+                            subtitle="ساخت، بازیابی، حذف و مدیریت پشتیبان‌ها", eyebrow="امنیت داده")
+        header.pack(fill="x", pady=(0, 14))
 
         # ===== ساخت پشتیبان =====
         create_box = ttk.LabelFrame(p, text="📦 ساخت پشتیبان جدید",
@@ -41,14 +40,9 @@ class BackupTab(ScrollableFrame):
         btns = ttk.Frame(create_box)
         btns.pack(fill="x")
 
-        ttk.Button(btns, text="💾 ساخت پشتیبان حالا",
-                   command=self._create_backup).pack(side="left", ipadx=15)
-
-        ttk.Button(btns, text="📂 باز کردن پوشه",
-                   command=self._open_folder).pack(side="left", padx=8)
-
-        ttk.Button(btns, text="📥 بازیابی از فایل...",
-                   command=self._restore_from_file).pack(side="left")
+        icon_button(btns, "download", self._create_backup).pack(side="left")
+        icon_button(btns, "view", self._open_folder).pack(side="left", padx=8)
+        icon_button(btns, "upload", self._restore_from_file).pack(side="left")
 
         # ===== خلاصه =====
         self.summary_var = StringVar(value="")
@@ -84,16 +78,13 @@ class BackupTab(ScrollableFrame):
         ops = ttk.Frame(list_box)
         ops.pack(fill="x", pady=(10, 0))
 
-        ttk.Button(ops, text="🔄 بروزرسانی",
-                   command=self.refresh).pack(side="left")
-        ttk.Button(ops, text="♻️ بازیابی",
-                   command=self._restore_selected).pack(side="left", padx=8)
+        refresh_button(ops, self.refresh).pack(side="left")
+        icon_button(ops, "upload", self._restore_selected).pack(
+            side="left", padx=8)
 
-        ttk.Button(ops, text="🗑 حذف انتخاب‌شده‌ها",
-                   command=self._delete_selected).pack(side="left", padx=8)
-
-        ttk.Button(ops, text="⚠️ حذف همه",
-                   command=self._delete_all).pack(side="left")
+        icon_button(ops, "delete", self._delete_selected).pack(
+            side="left", padx=8)
+        icon_button(ops, "delete", self._delete_all).pack(side="left")
 
         # هشدار
         warn = tk.Label(p,

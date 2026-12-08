@@ -29,6 +29,25 @@ def _period_bounds(today):
     }
 
 
+def get_income_trends(today=None):
+    """Adapter for the Qt dashboard charts.
+
+    ``main_qt.py`` expects weekly/monthly series with a single ``values``
+    list. Reuse the read-only invoice aggregation so the Qt window and the
+    Tk dashboard report the same numbers.
+    """
+    data = get_financial_dashboard(today=today)
+    trends = {}
+    for key in ("weekly", "monthly"):
+        series = data.get(key, {}) or {}
+        trends[key] = {
+            "labels": list(series.get("labels", [])),
+            "values": list(series.get("invoiced", [])),
+            "received": list(series.get("received", [])),
+        }
+    return trends
+
+
 def get_financial_dashboard(today=None):
     """Fetch KPI totals and four billed/received series with SELECT-only SQL.
 

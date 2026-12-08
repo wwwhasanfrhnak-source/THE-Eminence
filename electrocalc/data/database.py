@@ -1,20 +1,17 @@
 """اتصال به پایگاه داده SQLite — سازگار با EXE + sync."""
 
-import sys
 import sqlite3
-from pathlib import Path
+from contextlib import contextmanager
 from datetime import datetime
+
+from electrocalc.utils.paths import db_path
 
 
 # ========================================================
 # تشخیص مسیر دیتابیس
 # ========================================================
-if getattr(sys, "frozen", False):
-    BASE = Path(sys.executable).parent
-else:
-    BASE = Path(__file__).resolve().parents[2]
-
-DB_FILE = BASE / "electrocalc.db"
+DB_FILE = db_path()
+DATABASE_SCHEMA_VERSION = 1
 
 
 # ========================================================
@@ -37,12 +34,28 @@ def get_connection() -> sqlite3.Connection:
     return conn
 
 
+@contextmanager
+def connection():
+    """اتصال خودکار-بسته‌شونده برای جلوگیری از نشتی اتصال."""
+    conn = get_connection()
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
 # ========================================================
 # Init — ساخت جداول
 # ========================================================
 def init_db() -> None:
     conn = get_connection()
     cur = conn.cursor()
+    schema_version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+    if schema_version > DATABASE_SCHEMA_VERSION:
+        conn.close()
+        raise RuntimeError(
+            "نسخه دیتابیس از نسخه پشتیبانی‌شده برنامه جدیدتر است."
+        )
 
     # users
     cur.execute("""
@@ -238,7 +251,7 @@ def init_db() -> None:
         )
     """)
 
-    # active_sessions
+    # active_sessions — تایمر کار (با جدول نشست‌های احراز هویت متفاوت است)
     cur.execute("""
         CREATE TABLE IF NOT EXISTS active_sessions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -247,6 +260,67 @@ def init_db() -> None:
             login_at TEXT NOT NULL,
             last_ping TEXT NOT NULL,
             is_active INTEGER DEFAULT 1
+        )
+    """)
+
+    # ========================================================
+    # کاربران، مجوزهای پویا، نشست و دستگاه
+    # ========================================================
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS permissions (
+            key TEXT PRIMARY KEY,
+            label TEXT NOT NULL,
+            category TEXT NOT NULL,
+            help_text TEXT,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            active INTEGER NOT NULL DEFAULT 1,
+            is_system INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS user_permissions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL,
+            permission_key TEXT NOT NULL,
+            allowed INTEGER NOT NULL DEFAULT 1,
+            granted_by TEXT,
+            granted_at TEXT NOT NULL,
+            UNIQUE(username, permission_key)
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS user_sessions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            token_hash TEXT UNIQUE NOT NULL,
+            username TEXT NOT NULL,
+            platform TEXT NOT NULL DEFAULT 'windows',
+            device_id TEXT,
+            device_name TEXT,
+            ip_address TEXT,
+            started_at TEXT NOT NULL,
+            last_seen TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            revoked INTEGER NOT NULL DEFAULT 0,
+            revoked_at TEXT,
+            revoked_by TEXT
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS user_devices (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL,
+            platform TEXT NOT NULL,
+            device_id TEXT NOT NULL,
+            device_name TEXT,
+            status TEXT NOT NULL DEFAULT 'allowed',
+            first_seen TEXT NOT NULL,
+            last_seen TEXT NOT NULL,
+            approved_by TEXT,
+            UNIQUE(username, platform, device_id)
         )
     """)
 
@@ -382,6 +456,261 @@ def init_db() -> None:
     """)
 
     # ========================================================
+    # حقوق و دستمزد (Payroll)
+    # ========================================================
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS employees (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER,
+            username TEXT,
+            personnel_code TEXT UNIQUE NOT NULL,
+            national_id TEXT,
+            full_name TEXT NOT NULL,
+            job_title TEXT,
+            department TEXT,
+            phone TEXT,
+            base_salary REAL DEFAULT 0,
+            daily_rate REAL DEFAULT 0,
+            hourly_rate REAL DEFAULT 0,
+            employment_type TEXT DEFAULT 'full_time',
+            bank_name TEXT,
+            bank_account TEXT,
+            iban TEXT,
+            insurance_no TEXT,
+            tax_country TEXT DEFAULT 'IR',
+            tax_year INTEGER DEFAULT 1403,
+            hire_date TEXT,
+            custom_settings_json TEXT,
+            status TEXT DEFAULT 'active',
+            created_at TEXT NOT NULL,
+            updated_at TEXT
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS employee_salary_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id INTEGER NOT NULL,
+            effective_date TEXT NOT NULL,
+            base_salary REAL DEFAULT 0,
+            daily_rate REAL DEFAULT 0,
+            hourly_rate REAL DEFAULT 0,
+            change_reason TEXT,
+            created_by TEXT,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS payroll_rules (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            rule_code TEXT UNIQUE NOT NULL,
+            title TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'earning',
+            rule_type TEXT NOT NULL DEFAULT 'formula',
+            fixed_amount REAL DEFAULT 0,
+            percentage_rate REAL DEFAULT 0,
+            base_variable TEXT DEFAULT 'base_salary',
+            formula_expression TEXT,
+            brackets_json TEXT,
+            exemption_amount REAL DEFAULT 0,
+            is_enabled INTEGER DEFAULT 1,
+            is_taxable INTEGER DEFAULT 0,
+            is_insurable INTEGER DEFAULT 0,
+            target_type TEXT DEFAULT 'all',
+            target_value TEXT,
+            start_date TEXT,
+            end_date TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS payroll_templates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            description TEXT,
+            rules_json TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS attendance_records (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id INTEGER NOT NULL,
+            work_date TEXT NOT NULL,
+            entry_time TEXT,
+            exit_time TEXT,
+            worked_hours REAL DEFAULT 0,
+            delay_minutes REAL DEFAULT 0,
+            early_leave_minutes REAL DEFAULT 0,
+            absence_hours REAL DEFAULT 0,
+            leave_hours REAL DEFAULT 0,
+            leave_type TEXT DEFAULT 'paid',
+            overtime_hours REAL DEFAULT 0,
+            night_hours REAL DEFAULT 0,
+            holiday_hours REAL DEFAULT 0,
+            mission_hours REAL DEFAULT 0,
+            notes TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT,
+            FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE,
+            UNIQUE(employee_id, work_date)
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS shifts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            start_time TEXT NOT NULL,
+            end_time TEXT NOT NULL,
+            standard_hours REAL DEFAULT 8.0,
+            is_night_shift INTEGER DEFAULT 0,
+            created_at TEXT NOT NULL
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS payroll_configs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            country TEXT NOT NULL DEFAULT 'IR',
+            year INTEGER NOT NULL DEFAULT 1403,
+            tax_exemption_monthly REAL DEFAULT 0,
+            tax_brackets_json TEXT,
+            employee_insurance_rate REAL DEFAULT 0,
+            employer_insurance_rate REAL DEFAULT 0,
+            overtime_rate REAL DEFAULT 1.4,
+            work_hours_monthly REAL DEFAULT 176,
+            housing_allowance_default REAL DEFAULT 0,
+            food_allowance_default REAL DEFAULT 0,
+            child_allowance_per_child REAL DEFAULT 0,
+            is_active INTEGER DEFAULT 1,
+            created_at TEXT NOT NULL,
+            updated_at TEXT,
+            UNIQUE(country, year)
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS payroll_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            period_name TEXT NOT NULL,
+            year INTEGER NOT NULL,
+            month INTEGER NOT NULL,
+            start_date TEXT,
+            end_date TEXT,
+            project_id INTEGER,
+            total_gross REAL DEFAULT 0,
+            total_allowances REAL DEFAULT 0,
+            total_deductions REAL DEFAULT 0,
+            total_net REAL DEFAULT 0,
+            total_tax REAL DEFAULT 0,
+            total_insurance_employee REAL DEFAULT 0,
+            total_insurance_employer REAL DEFAULT 0,
+            status TEXT DEFAULT 'draft',
+            is_locked INTEGER DEFAULT 0,
+            approved_by TEXT,
+            approved_at TEXT,
+            paid_at TEXT,
+            payment_ref TEXT,
+            notes TEXT,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS payroll_slips (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            payroll_run_id INTEGER NOT NULL,
+            employee_id INTEGER NOT NULL,
+            personnel_code TEXT NOT NULL,
+            full_name TEXT NOT NULL,
+            base_salary REAL DEFAULT 0,
+            worked_days REAL DEFAULT 30,
+            overtime_hours REAL DEFAULT 0,
+            overtime_amount REAL DEFAULT 0,
+            night_hours REAL DEFAULT 0,
+            night_amount REAL DEFAULT 0,
+            holiday_hours REAL DEFAULT 0,
+            holiday_amount REAL DEFAULT 0,
+            mission_hours REAL DEFAULT 0,
+            mission_amount REAL DEFAULT 0,
+            bonus_amount REAL DEFAULT 0,
+            commission_amount REAL DEFAULT 0,
+            housing_allowance REAL DEFAULT 0,
+            food_allowance REAL DEFAULT 0,
+            child_allowance REAL DEFAULT 0,
+            other_allowances REAL DEFAULT 0,
+            gross_salary REAL DEFAULT 0,
+            employee_insurance REAL DEFAULT 0,
+            employer_insurance REAL DEFAULT 0,
+            tax_amount REAL DEFAULT 0,
+            advance_deduction REAL DEFAULT 0,
+            loan_deduction REAL DEFAULT 0,
+            other_deductions REAL DEFAULT 0,
+            total_deductions REAL DEFAULT 0,
+            net_salary REAL DEFAULT 0,
+            items_detail_json TEXT,
+            status TEXT DEFAULT 'draft',
+            payment_date TEXT,
+            payment_ref TEXT,
+            notes TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT,
+            FOREIGN KEY (payroll_run_id) REFERENCES payroll_runs(id) ON DELETE CASCADE,
+            FOREIGN KEY (employee_id) REFERENCES employees(id)
+        )
+    """)
+
+    # وام و مساعده پرسنل + جدول اقساط با سررسید
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS payroll_loans (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id INTEGER NOT NULL,
+            loan_type TEXT NOT NULL DEFAULT 'loan',
+            title TEXT NOT NULL,
+            principal REAL NOT NULL DEFAULT 0,
+            installment_count INTEGER NOT NULL DEFAULT 1,
+            installment_amount REAL NOT NULL DEFAULT 0,
+            first_due_date TEXT,
+            status TEXT NOT NULL DEFAULT 'active',
+            notes TEXT,
+            created_by TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT,
+            FOREIGN KEY (employee_id) REFERENCES employees(id)
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS payroll_loan_installments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            loan_id INTEGER NOT NULL,
+            installment_no INTEGER NOT NULL,
+            due_date TEXT,
+            amount REAL NOT NULL DEFAULT 0,
+            paid_amount REAL NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'pending',
+            paid_at TEXT,
+            payroll_run_id INTEGER,
+            payroll_slip_id INTEGER,
+            payment_ref TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT,
+            FOREIGN KEY (loan_id) REFERENCES payroll_loans(id) ON DELETE CASCADE,
+            UNIQUE(loan_id, installment_no)
+        )
+    """)
+
+    # ========================================================
     # sync_log — لاگ همگام‌سازی
     # ========================================================
     cur.execute("""
@@ -402,15 +731,130 @@ def init_db() -> None:
     # ========================================================
     cur.execute("PRAGMA table_info(users)")
     cols = [r[1] for r in cur.fetchall()]
-    if "avatar_path" not in cols:
-        cur.execute("ALTER TABLE users ADD COLUMN avatar_path TEXT")
-    if "permissions" not in cols:
-        cur.execute("ALTER TABLE users ADD COLUMN permissions TEXT")
+    new_user_columns = {
+        "avatar_path": "TEXT",
+        "permissions": "TEXT",
+        "job_title": "TEXT",
+        "notes": "TEXT",
+        "account_status": "TEXT NOT NULL DEFAULT 'active'",
+        "last_login": "TEXT",
+        "last_login_platform": "TEXT",
+        "platform_windows": "INTEGER NOT NULL DEFAULT 1",
+        "platform_android": "INTEGER NOT NULL DEFAULT 1",
+        "is_superadmin": "INTEGER NOT NULL DEFAULT 0",
+        "permissions_version": "INTEGER NOT NULL DEFAULT 1",
+        "device_restriction": "INTEGER NOT NULL DEFAULT 0",
+        "failed_login_count": "INTEGER NOT NULL DEFAULT 0",
+        "locked_until": "TEXT",
+        "updated_at": "TEXT",
+    }
+    for column, definition in new_user_columns.items():
+        if column not in cols:
+            cur.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
+
+    # وضعیت جدید را از active قدیمی پر می‌کنیم؛ فقط برای ردیف‌هایی که هنوز
+    # مقدار پیش‌فرض دارند تا وضعیت مسدود/بایگانی دست‌نخورده بماند.
+    cur.execute("""
+        UPDATE users
+        SET account_status = CASE WHEN active = 1 THEN 'active' ELSE 'disabled' END
+        WHERE account_status IS NULL OR account_status = ''
+    """)
 
     cur.execute("PRAGMA table_info(active_sessions)")
     cols = [r[1] for r in cur.fetchall()]
     if "project_id" not in cols:
         cur.execute("ALTER TABLE active_sessions ADD COLUMN project_id INTEGER")
+
+    cur.execute("PRAGMA table_info(audit_log)")
+    audit_cols = [r[1] for r in cur.fetchall()]
+    for column in ("ip_address", "platform", "device_id", "status"):
+        if column not in audit_cols:
+            cur.execute(f"ALTER TABLE audit_log ADD COLUMN {column} TEXT")
+
+    # ستون‌های افزوده‌شده به پرونده پرسنلی و دوره‌ها/فیش‌های حقوقی
+    cur.execute("PRAGMA table_info(employees)")
+    employee_cols = [r[1] for r in cur.fetchall()]
+    for column, definition in (
+        ("phone", "TEXT"),
+        ("tax_country", "TEXT DEFAULT 'IR'"),
+        ("tax_year", "INTEGER DEFAULT 1403"),
+        ("hire_date", "TEXT"),
+        ("custom_settings_json", "TEXT"),
+    ):
+        if column not in employee_cols:
+            cur.execute(
+                f"ALTER TABLE employees ADD COLUMN {column} {definition}"
+            )
+
+    cur.execute("PRAGMA table_info(payroll_runs)")
+    run_cols = [r[1] for r in cur.fetchall()]
+    for column, definition in (
+        ("project_id", "INTEGER"),
+        ("total_allowances", "REAL DEFAULT 0"),
+        ("total_deductions", "REAL DEFAULT 0"),
+        ("is_locked", "INTEGER DEFAULT 0"),
+    ):
+        if column not in run_cols:
+            cur.execute(
+                f"ALTER TABLE payroll_runs ADD COLUMN {column} {definition}"
+            )
+
+    cur.execute("PRAGMA table_info(payroll_slips)")
+    slip_cols = [r[1] for r in cur.fetchall()]
+    for column, definition in (
+        ("night_hours", "REAL DEFAULT 0"),
+        ("night_amount", "REAL DEFAULT 0"),
+        ("holiday_hours", "REAL DEFAULT 0"),
+        ("holiday_amount", "REAL DEFAULT 0"),
+        ("mission_hours", "REAL DEFAULT 0"),
+        ("mission_amount", "REAL DEFAULT 0"),
+        ("bonus_amount", "REAL DEFAULT 0"),
+        ("commission_amount", "REAL DEFAULT 0"),
+        ("items_detail_json", "TEXT"),
+    ):
+        if column not in slip_cols:
+            cur.execute(
+                f"ALTER TABLE payroll_slips ADD COLUMN {column} {definition}"
+            )
+
+    # جدول‌های حقوق در نسخه‌های قبلی ممکن است بدون UNIQUE employee/work_date
+    # ساخته شده باشند. فقط در نبود رکورد تکراری ایندکس یکتا اضافه می‌شود تا
+    # داده‌های تاریخی دست‌نخورده بمانند و ON CONFLICT سرویس همیشه معتبر باشد.
+    try:
+        attendance_exists = cur.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='attendance_records'"
+        ).fetchone()
+        if attendance_exists:
+            duplicate_attendance = cur.execute(
+                "SELECT 1 FROM attendance_records GROUP BY employee_id, work_date "
+                "HAVING COUNT(*) > 1 LIMIT 1"
+            ).fetchone()
+            if not duplicate_attendance:
+                cur.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS "
+                    "idx_attendance_employee_date_unique "
+                    "ON attendance_records(employee_id, work_date)"
+                )
+    except Exception:
+        # If a legacy database contains conflicting attendance rows, preserve
+        # them and let the service surface the conflict instead of dropping data.
+        pass
+
+    # جلوگیری از ثبت دو دوره برای یک سال/ماه در سطح دیتابیس. اگر داده تکراری
+    # قدیمی وجود داشته باشد، ایندکس ساخته نمی‌شود تا مهاجرت متوقف نشود و
+    # بررسی لایه سرویس همچنان فعال می‌ماند.
+    try:
+        duplicate = cur.execute(
+            "SELECT 1 FROM payroll_runs GROUP BY year, month "
+            "HAVING COUNT(*) > 1 LIMIT 1"
+        ).fetchone()
+        if not duplicate:
+            cur.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS "
+                "idx_payroll_runs_unique_period ON payroll_runs(year, month)"
+            )
+    except Exception:
+        pass
 
     # ========================================================
     # Indexها
@@ -429,44 +873,47 @@ def init_db() -> None:
         "CREATE INDEX IF NOT EXISTS idx_audit_user ON audit_log(username)",
         "CREATE INDEX IF NOT EXISTS idx_sync_log_user ON sync_log(username)",
         "CREATE INDEX IF NOT EXISTS idx_sync_log_date ON sync_log(sync_date)",
+        "CREATE INDEX IF NOT EXISTS idx_user_permissions_user ON user_permissions(username)",
+        "CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(username)",
+        "CREATE INDEX IF NOT EXISTS idx_user_sessions_token ON user_sessions(token_hash)",
+        "CREATE INDEX IF NOT EXISTS idx_user_sessions_active ON user_sessions(revoked, expires_at)",
+        "CREATE INDEX IF NOT EXISTS idx_user_devices_user ON user_devices(username, platform)",
+        "CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_audit_platform ON audit_log(platform)",
+        "CREATE INDEX IF NOT EXISTS idx_employees_code ON employees(personnel_code)",
+        "CREATE INDEX IF NOT EXISTS idx_employees_status ON employees(status)",
+        "CREATE INDEX IF NOT EXISTS idx_payroll_runs_period ON payroll_runs(year, month)",
+        "CREATE INDEX IF NOT EXISTS idx_payroll_slips_run ON payroll_slips(payroll_run_id)",
+        "CREATE INDEX IF NOT EXISTS idx_payroll_slips_emp ON payroll_slips(employee_id)",
+        "CREATE INDEX IF NOT EXISTS idx_payroll_rules_code ON payroll_rules(rule_code)",
+        "CREATE INDEX IF NOT EXISTS idx_payroll_rules_category ON payroll_rules(category)",
+        "CREATE INDEX IF NOT EXISTS idx_attendance_emp_date ON attendance_records(employee_id, work_date)",
+        "CREATE INDEX IF NOT EXISTS idx_salary_history_emp ON employee_salary_history(employee_id)",
+        "CREATE INDEX IF NOT EXISTS idx_payroll_loans_emp ON payroll_loans(employee_id)",
+        "CREATE INDEX IF NOT EXISTS idx_payroll_loans_status ON payroll_loans(status)",
+        "CREATE INDEX IF NOT EXISTS idx_loan_installments_loan ON payroll_loan_installments(loan_id)",
+        "CREATE INDEX IF NOT EXISTS idx_loan_installments_due ON payroll_loan_installments(due_date, status)",
     ]
-    for sql in indexes:
-        try:
+    try:
+        for sql in indexes:
             cur.execute(sql)
-        except Exception:
-            pass
+    except Exception:
+        conn.rollback()
+        conn.close()
+        raise
 
     conn.commit()
 
-    # Create a bootstrap administrator when the database has no active admin.
+    # ثبت کاتالوگ مجوزها و مهاجرت یک‌باره مجوزهای قدیمی.
     try:
-        cur.execute(
-            "SELECT 1 FROM users WHERE role = 'admin' AND active = 1 LIMIT 1"
+        from electrocalc.auth import permissions as permissions_module
+        permissions_module.bootstrap_permissions(conn)
+        conn.execute(
+            "PRAGMA user_version = {}".format(DATABASE_SCHEMA_VERSION)
         )
-        if cur.fetchone() is None:
-            import bcrypt
-
-            password_hash = bcrypt.hashpw(
-                b"admin123", bcrypt.gensalt()
-            ).decode("utf-8")
-            cur.execute(
-                """
-                INSERT OR IGNORE INTO users
-                    (username, password_hash, full_name, role, active, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    "admin",
-                    password_hash,
-                    "مدیر سیستم",
-                    "admin",
-                    1,
-                    datetime.now().isoformat(),
-                ),
-            )
-            conn.commit()
-    except Exception as exc:
+        conn.commit()
+    except Exception:
         conn.rollback()
-        print(f"خطا در ساخت کاربر مدیر پیش‌فرض: {exc}")
-
-    conn.close()
+        raise
+    finally:
+        conn.close()

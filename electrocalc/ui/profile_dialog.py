@@ -8,7 +8,10 @@ from datetime import datetime
 
 from electrocalc.auth import users
 from electrocalc.config import constants as C
-from electrocalc.utils.avatar import get_avatar, ASSETS_DIR
+from electrocalc.utils.avatar import get_avatar
+from electrocalc.utils.paths import media_dir
+from electrocalc.ui.premium_components import harmonize_dialog
+from electrocalc.ui.design_system import fit_dialog, pill_button
 
 
 class ProfileDialog:
@@ -20,21 +23,17 @@ class ProfileDialog:
 
         self.win = tk.Toplevel(parent)
         self.win.title("تغییر پروفایل")
-        self.win.geometry("400x500")
         self.win.configure(bg=C.COLOR_BG)
         self.win.resizable(False, False)
         self.win.transient(parent)
         self.win.grab_set()
 
-        self._center(parent)
         self._build_ui()
+        self._center(parent)
+        harmonize_dialog(self.win)
 
     def _center(self, parent):
-        self.win.update_idletasks()
-        w, h = 400, 500
-        px = parent.winfo_rootx() + parent.winfo_width() // 2 - w // 2
-        py = parent.winfo_rooty() + parent.winfo_height() // 2 - h // 2
-        self.win.geometry(f"{w}x{h}+{px}+{py}")
+        fit_dialog(self.win, 400, 500, parent)
 
     def _build_ui(self):
         tk.Label(
@@ -51,8 +50,8 @@ class ProfileDialog:
         btn_frame = tk.Frame(self.win, bg=C.COLOR_BG)
         btn_frame.pack(pady=20)
 
-        ttk.Button(btn_frame, text="📁 انتخاب عکس جدید",
-                   command=self._choose_image).pack(pady=5, ipadx=20, ipady=4)
+        pill_button(btn_frame, "📁 انتخاب عکس جدید",
+                   command=self._choose_image).pack(pady=5)
         ttk.Button(btn_frame, text="🗑 حذف پروفایل",
                    command=self._delete_profile).pack(pady=5, ipadx=20, ipady=4)
         ttk.Button(btn_frame, text="بستن",
@@ -80,10 +79,10 @@ class ProfileDialog:
             return
 
         try:
-            # کپی به پوشه assets
+            # کپی به پوشه رسانه
             ext = Path(path).suffix.lower()
             new_name = f"avatar_{self.username}_{datetime.now().strftime('%Y%m%d%H%M%S')}{ext}"
-            dest = ASSETS_DIR / new_name
+            dest = media_dir() / new_name
             shutil.copy(path, dest)
 
             # ذخیره در پایگاه داده

@@ -4,9 +4,11 @@ from tkinter import ttk, messagebox, StringVar
 
 from electrocalc.config import constants as C
 from electrocalc.core import units
+from electrocalc.ui.design_system import icon_button
+from electrocalc.ui.scrollable_frame import ScrollableFrame
 
 
-class UnitsTab(ttk.Frame):
+class UnitsTab(ScrollableFrame):
     def __init__(self, parent, app):
         super().__init__(parent, padding=20)
         self.app = app
@@ -16,12 +18,14 @@ class UnitsTab(ttk.Frame):
         self.build_ui()
 
     def build_ui(self) -> None:
-        ttk.Label(self, text="⚡  تبدیل واحد", font=C.FONT_TITLE,
+        parent = self.inner
+
+        ttk.Label(parent, text="⚡  تبدیل واحد", font=C.FONT_TITLE,
                   foreground=C.COLOR_HEADER_BG).pack(anchor="w", pady=(0, 6))
-        ttk.Label(self, text="تبدیل سریع واحدهای پرکاربرد برق",
+        ttk.Label(parent, text="تبدیل سریع واحدهای پرکاربرد برق",
                   font=C.FONT_BODY, foreground=C.COLOR_MUTED).pack(anchor="w", pady=(0, 18))
 
-        mode_box = ttk.LabelFrame(self, text="نوع تبدیل", padding=14)
+        mode_box = ttk.LabelFrame(parent, text="نوع تبدیل", padding=14)
         mode_box.pack(fill="x", pady=(0, 14))
 
         options = [
@@ -36,18 +40,18 @@ class UnitsTab(ttk.Frame):
                             variable=self.mode_var,
                             command=self._on_change).pack(anchor="w", pady=3)
 
-        inp = ttk.LabelFrame(self, text="ورودی", padding=14)
+        inp = ttk.LabelFrame(parent, text="ورودی", padding=14)
         inp.pack(fill="x", pady=(0, 14))
         self.input_label = ttk.Label(inp, text="کیلووات (kW):", font=C.FONT_BODY)
         self.input_label.pack(side="left", padx=(0, 8))
         ttk.Entry(inp, textvariable=self.input_var, width=20).pack(side="left")
 
-        btn = ttk.Frame(self)
+        btn = ttk.Frame(parent)
         btn.pack(fill="x", pady=(0, 14))
-        ttk.Button(btn, text="تبدیل", command=self.calculate).pack(side="left")
-        ttk.Button(btn, text="پاک کردن", command=self.clear).pack(side="left", padx=8)
+        icon_button(btn, "approve", self.calculate, text="تبدیل").pack(side="left")
+        icon_button(btn, "clear", self.clear).pack(side="left", padx=8)
 
-        res = ttk.LabelFrame(self, text="نتیجه", padding=14)
+        res = ttk.LabelFrame(parent, text="نتیجه", padding=14)
         res.pack(fill="x")
         ttk.Label(res, textvariable=self.result_var, font=C.FONT_RESULT,
                   foreground=C.COLOR_SUCCESS).pack(anchor="w")

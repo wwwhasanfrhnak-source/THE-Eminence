@@ -4,6 +4,7 @@ from tkinter import ttk, messagebox, StringVar
 
 from electrocalc.config import constants as C
 from electrocalc.core import motor_advanced as ma
+from electrocalc.ui.design_system import icon_button
 from electrocalc.ui.scrollable_frame import ScrollableFrame
 
 
@@ -81,9 +82,8 @@ class MotorAdvancedTab(ScrollableFrame):
                   foreground=C.COLOR_MUTED).grid(
             row=3, column=0, columnspan=2, sticky="w", pady=(3, 8))
 
-        ttk.Button(sec1, text="محاسبه سرعت",
-                   command=self.calc_speed).grid(
-            row=4, column=0, columnspan=2, sticky="w", ipadx=15)
+        icon_button(sec1, "approve", self.calc_speed, text="سرعت").grid(
+            row=4, column=0, columnspan=2, sticky="w")
 
         # نتایج سرعت
         res1 = ttk.Frame(sec1)
@@ -138,10 +138,8 @@ class MotorAdvancedTab(ScrollableFrame):
         starter_combo.bind("<<ComboboxSelected>>",
                             lambda e: self._set_starter_key())
 
-        ttk.Button(sec2, text="محاسبه راه‌انداز",
-                   command=self.calc_starter).grid(
-            row=2, column=0, columnspan=2, sticky="w",
-            pady=(10, 5), ipadx=15)
+        icon_button(sec2, "approve", self.calc_starter, text="راه‌انداز").grid(
+            row=2, column=0, columnspan=2, sticky="w", pady=(10, 5))
 
         # نتایج راه‌انداز
         res2 = ttk.Frame(sec2)
@@ -171,8 +169,7 @@ class MotorAdvancedTab(ScrollableFrame):
         # ===== دکمه پاک کردن =====
         btn_box = ttk.Frame(parent)
         btn_box.pack(fill="x", pady=(0, 10))
-        ttk.Button(btn_box, text="پاک کردن همه",
-                   command=self.clear).pack(side="left", ipadx=15)
+        icon_button(btn_box, "clear", self.clear).pack(side="left")
 
         # راهنما
         ttk.Label(parent,

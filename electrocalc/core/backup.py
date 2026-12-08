@@ -1,76 +1,93 @@
-"""پشتیبان‌گیری و بازیابی."""
+"""پشتیبان‌گیری و بازیابی — سازگار با WAL و نسخه‌ی frozen."""
 
 import json
+import os
 import shutil
+import sqlite3
+import tempfile
 import zipfile
 from datetime import datetime
 from pathlib import Path
 
+from electrocalc.auth import security
+from electrocalc.data.database import DB_FILE, get_connection
 from electrocalc.utils.logger import log
+from electrocalc.utils.paths import backups_dir, data_dir, media_dir, uploads_dir
 
-# مسیرهای پروژه
-PROJECT_DIR = Path(__file__).resolve().parents[2]
-DB_FILE = PROJECT_DIR / "electrocalc.db"
-UPLOADS_DIR = PROJECT_DIR / "uploads"
-ASSETS_DIR = PROJECT_DIR / "assets"
-BACKUPS_DIR = PROJECT_DIR / "backups"
-BACKUPS_DIR.mkdir(exist_ok=True)
+PROJECT_DIR = data_dir()
+UPLOADS_DIR = uploads_dir()
+MEDIA_DIR = media_dir()
+BACKUPS_DIR = backups_dir()
+
+_SQLITE_HEADER = b"SQLite format 3\x00"
 
 
 def _timestamp():
     return datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
 
 
+def _snapshot_db(dest: Path) -> None:
+    """کپی سازگار از دیتابیس در حالت WAL با SQLite Backup API."""
+    source = get_connection()
+    try:
+        target = sqlite3.connect(str(dest))
+        try:
+            source.backup(target)
+        finally:
+            target.close()
+    finally:
+        source.close()
+
+
+def _write_tree(zf: zipfile.ZipFile, folder: Path, root: Path) -> None:
+    if not folder.exists():
+        return
+    for file_path in folder.rglob("*"):
+        if file_path.is_file():
+            zf.write(file_path, str(file_path.relative_to(root)))
+
+
 def create_backup(description=""):
-    """
-    ساخت پشتیبان کامل.
-    خروجی: مسیر فایل ZIP
-    """
-    name = f"backup_{_timestamp()}.zip"
-    dest = BACKUPS_DIR / name
+    """ساخت پشتیبان ZIP از دیتابیس، فایل‌های آپلودی و رسانه."""
+    security.require("backup.create")
+    dest = BACKUPS_DIR / f"backup_{_timestamp()}.zip"
+    fd, snapshot_name = tempfile.mkstemp(prefix=".snapshot_", suffix=".db",
+                                         dir=str(BACKUPS_DIR))
+    os.close(fd)
+    snapshot = Path(snapshot_name)
 
-    metadata = {
-        "created_at": datetime.now().isoformat(),
-        "description": description,
-        "has_db": DB_FILE.exists(),
-        "has_uploads": UPLOADS_DIR.exists(),
-        "has_assets": ASSETS_DIR.exists(),
-    }
+    try:
+        _snapshot_db(snapshot)
+        metadata = {
+            "created_at": datetime.now().isoformat(),
+            "description": description,
+            "has_db": snapshot.exists(),
+            "has_uploads": UPLOADS_DIR.exists(),
+            "has_media": MEDIA_DIR.exists(),
+        }
 
-    with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as zf:
-        # دیتابیس
-        if DB_FILE.exists():
-            zf.write(DB_FILE, "electrocalc.db")
-
-        # پوشه uploads
-        if UPLOADS_DIR.exists():
-            for f in UPLOADS_DIR.rglob("*"):
-                if f.is_file():
-                    arcname = f.relative_to(PROJECT_DIR)
-                    zf.write(f, str(arcname))
-
-        # پوشه assets
-        if ASSETS_DIR.exists():
-            for f in ASSETS_DIR.rglob("*"):
-                if f.is_file():
-                    arcname = f.relative_to(PROJECT_DIR)
-                    zf.write(f, str(arcname))
-
-        # metadata
-        zf.writestr("metadata.json",
-                     json.dumps(metadata, ensure_ascii=False, indent=2))
+        with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.write(snapshot, "electrocalc.db")
+            _write_tree(zf, UPLOADS_DIR, PROJECT_DIR)
+            _write_tree(zf, MEDIA_DIR, PROJECT_DIR)
+            zf.writestr("metadata.json",
+                        json.dumps(metadata, ensure_ascii=False, indent=2))
+    finally:
+        snapshot.unlink(missing_ok=True)
 
     log.info(f"پشتیبان ساخته شد: {dest}")
+    security.audit("backup", "backup", dest.name,
+                   f"ساخت پشتیبان {dest.name}")
     return str(dest)
 
 
 def list_backups():
     """لیست همه پشتیبان‌ها."""
+    security.require("backup.view")
     result = []
     for f in sorted(BACKUPS_DIR.glob("backup_*.zip"), reverse=True):
         try:
             size = f.stat().st_size
-            # خواندن metadata
             with zipfile.ZipFile(f, "r") as zf:
                 if "metadata.json" in zf.namelist():
                     meta = json.loads(zf.read("metadata.json").decode("utf-8"))
@@ -99,49 +116,91 @@ def _format_size(size):
     return f"{size/(1024*1024*1024):.2f} GB"
 
 
+def _is_safe_member(name: str) -> bool:
+    if name.startswith(("/", "\\")) or ".." in Path(name).parts:
+        return False
+    return name.startswith(("uploads/", "media/", "assets/"))
+
+
 def restore_backup(backup_path, auto_backup=True):
-    """
-    بازیابی از فایل پشتیبان.
-    قبل از بازیابی، یه پشتیبان از وضعیت فعلی می‌گیره.
-    """
+    """بازیابی از فایل پشتیبان با محافظت در برابر path traversal."""
+    security.require("backup.restore")
     src = Path(backup_path)
     if not src.exists():
         raise ValueError("فایل پشتیبان پیدا نشد.")
 
-    # پشتیبان از وضعیت فعلی
     if auto_backup:
         create_backup(description="auto-backup قبل از بازیابی")
 
-    # استخراج
-    with zipfile.ZipFile(src, "r") as zf:
-        # دیتابیس
-        if "electrocalc.db" in zf.namelist():
-            # بستن اتصال‌ها (مهم)
-            import gc
-            gc.collect()
-            zf.extract("electrocalc.db", PROJECT_DIR)
+    data_root = PROJECT_DIR.resolve()
 
-        # uploads
-        for name in zf.namelist():
-            if name.startswith("uploads/") or name.startswith("assets/"):
-                zf.extract(name, PROJECT_DIR)
+    with zipfile.ZipFile(src, "r") as zf:
+        names = set(zf.namelist())
+
+        if "electrocalc.db" in names:
+            fd, temp_name = tempfile.mkstemp(prefix=".restore_", suffix=".db",
+                                             dir=str(data_root))
+            os.close(fd)
+            temp_path = Path(temp_name)
+            try:
+                with zf.open("electrocalc.db") as source, open(temp_path, "wb") as target:
+                    shutil.copyfileobj(source, target)
+
+                with open(temp_path, "rb") as handle:
+                    if handle.read(16) != _SQLITE_HEADER:
+                        raise ValueError("فایل دیتابیس داخل پشتیبان معتبر نیست.")
+
+                check = sqlite3.connect(str(temp_path))
+                try:
+                    result = check.execute("PRAGMA quick_check").fetchone()
+                    if not result or result[0] != "ok":
+                        raise ValueError("دیتابیس پشتیبان سالم نیست.")
+                finally:
+                    check.close()
+
+                try:
+                    os.replace(temp_path, DB_FILE)
+                except PermissionError as exc:
+                    raise RuntimeError(
+                        "دیتابیس در حال استفاده است؛ برنامه را ببندید و دوباره تلاش کنید."
+                    ) from exc
+
+                for suffix in ("-wal", "-shm"):
+                    Path(str(DB_FILE) + suffix).unlink(missing_ok=True)
+            finally:
+                temp_path.unlink(missing_ok=True)
+
+        for name in names:
+            if name.endswith("/") or not _is_safe_member(name):
+                continue
+            target = (data_root / name).resolve()
+            if data_root not in target.parents:
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(name) as source, open(target, "wb") as output:
+                shutil.copyfileobj(source, output)
 
     log.info(f"بازیابی انجام شد از: {src}")
+    security.audit("restore", "backup", src.name,
+                   f"بازیابی از پشتیبان {src.name}")
     return True
 
 
 def delete_backup(backup_path):
-    """حذف فایل پشتیبان."""
-    p = Path(backup_path)
+    """حذف فایل پشتیبان (فقط داخل پوشه‌ی backups)."""
+    security.require("backup.delete")
+    p = Path(backup_path).resolve()
+    if p.parent != BACKUPS_DIR.resolve():
+        raise ValueError("مسیر پشتیبان معتبر نیست.")
     if p.exists():
         p.unlink()
+        security.audit("delete", "backup", p.name,
+                       f"حذف پشتیبان {p.name}")
         return True
     return False
 
 
 def get_backup_size_total():
+    security.require("backup.view")
     """مجموع حجم همه پشتیبان‌ها."""
-    total = 0
-    for f in BACKUPS_DIR.glob("backup_*.zip"):
-        total += f.stat().st_size
-    return total
+    return sum(f.stat().st_size for f in BACKUPS_DIR.glob("backup_*.zip"))

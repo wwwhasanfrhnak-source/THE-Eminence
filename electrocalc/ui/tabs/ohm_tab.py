@@ -4,9 +4,11 @@ from tkinter import ttk, messagebox, StringVar
 
 from electrocalc.config import constants as C
 from electrocalc.core import ohm
+from electrocalc.ui.design_system import icon_button
+from electrocalc.ui.scrollable_frame import ScrollableFrame
 
 
-class OhmTab(ttk.Frame):
+class OhmTab(ScrollableFrame):
     def __init__(self, parent, app):
         super().__init__(parent, padding=20)
         self.app = app
@@ -17,17 +19,19 @@ class OhmTab(ttk.Frame):
         self.build_ui()
 
     def build_ui(self) -> None:
+        parent = self.inner
+
         ttk.Label(
-            self, text="⚡  قانون اهم  (V = I × R)",
-            font=C.FONT_TITLE, foreground=C.COLOR_HEADER_BG,
+            parent, text="⚡  قانون اهم  (V = I × R)",
+            font=C.FONT_TITLE, foreground=C.COLOR_ACCENT,
         ).pack(anchor="w", pady=(0, 6))
 
         ttk.Label(
-            self, text="حالت را انتخاب کن، دو مقدار را وارد کن، دکمه محاسبه را بزن.",
+            parent, text="حالت را انتخاب کن، دو مقدار را وارد کن، دکمه محاسبه را بزن.",
             font=C.FONT_BODY, foreground=C.COLOR_MUTED,
         ).pack(anchor="w", pady=(0, 18))
 
-        mode_box = ttk.LabelFrame(self, text="حالت محاسبه", padding=14)
+        mode_box = ttk.LabelFrame(parent, text="حالت محاسبه", padding=14)
         mode_box.pack(fill="x", pady=(0, 14))
 
         for value, label in [
@@ -40,7 +44,7 @@ class OhmTab(ttk.Frame):
                 variable=self.mode_var, command=self._on_mode_change,
             ).pack(anchor="w", pady=3)
 
-        self.input_box = ttk.LabelFrame(self, text="ورودی‌ها", padding=14)
+        self.input_box = ttk.LabelFrame(parent, text="ورودی‌ها", padding=14)
         self.input_box.pack(fill="x", pady=(0, 14))
 
         self.lbl1 = ttk.Label(self.input_box, text="جریان (A):", font=C.FONT_BODY)
@@ -53,13 +57,13 @@ class OhmTab(ttk.Frame):
         self.lbl2.grid(row=1, column=0, sticky="w", padx=(0, 8), pady=6)
         self.entry2.grid(row=1, column=1, sticky="w", pady=6)
 
-        btn_box = ttk.Frame(self)
+        btn_box = ttk.Frame(parent)
         btn_box.pack(fill="x", pady=(0, 14))
 
-        ttk.Button(btn_box, text="محاسبه", command=self.calculate).pack(side="left")
-        ttk.Button(btn_box, text="پاک کردن", command=self.clear).pack(side="left", padx=8)
+        icon_button(btn_box, "approve", self.calculate, text="محاسبه").pack(side="left")
+        icon_button(btn_box, "clear", self.clear).pack(side="left", padx=8)
 
-        result_box = ttk.LabelFrame(self, text="نتیجه", padding=14)
+        result_box = ttk.LabelFrame(parent, text="نتیجه", padding=14)
         result_box.pack(fill="x")
 
         self.result_label = ttk.Label(

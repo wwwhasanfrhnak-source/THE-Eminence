@@ -4,9 +4,11 @@ from tkinter import ttk, messagebox, StringVar
 
 from electrocalc.config import constants as C
 from electrocalc.core import fuse
+from electrocalc.ui.design_system import icon_button
+from electrocalc.ui.scrollable_frame import ScrollableFrame
 
 
-class FuseTab(ttk.Frame):
+class FuseTab(ScrollableFrame):
     def __init__(self, parent, app):
         super().__init__(parent, padding=20)
         self.app = app
@@ -16,12 +18,14 @@ class FuseTab(ttk.Frame):
         self.build_ui()
 
     def build_ui(self) -> None:
-        ttk.Label(self, text="⚡  انتخاب فیوز", font=C.FONT_TITLE,
+        parent = self.inner
+
+        ttk.Label(parent, text="⚡  انتخاب فیوز", font=C.FONT_TITLE,
                   foreground=C.COLOR_HEADER_BG).pack(anchor="w", pady=(0, 6))
-        ttk.Label(self, text="با وارد کردن جریان مدار، فیوز استاندارد پیشنهاد می‌شود",
+        ttk.Label(parent, text="با وارد کردن جریان مدار، فیوز استاندارد پیشنهاد می‌شود",
                   font=C.FONT_BODY, foreground=C.COLOR_MUTED).pack(anchor="w", pady=(0, 18))
 
-        inp = ttk.LabelFrame(self, text="ورودی", padding=14)
+        inp = ttk.LabelFrame(parent, text="ورودی", padding=14)
         inp.pack(fill="x", pady=(0, 14))
 
         ttk.Label(inp, text="جریان مدار (A):", font=C.FONT_BODY).grid(
@@ -37,12 +41,12 @@ class FuseTab(ttk.Frame):
         ttk.Label(inp, text="مقدار معمول: 1.25", font=C.FONT_SMALL,
                   foreground=C.COLOR_MUTED).grid(row=2, column=1, sticky="w")
 
-        btn = ttk.Frame(self)
+        btn = ttk.Frame(parent)
         btn.pack(fill="x", pady=(0, 14))
-        ttk.Button(btn, text="محاسبه", command=self.calculate).pack(side="left")
-        ttk.Button(btn, text="پاک کردن", command=self.clear).pack(side="left", padx=8)
+        icon_button(btn, "approve", self.calculate, text="محاسبه").pack(side="left")
+        icon_button(btn, "clear", self.clear).pack(side="left", padx=8)
 
-        res = ttk.LabelFrame(self, text="فیوز پیشنهادی", padding=14)
+        res = ttk.LabelFrame(parent, text="فیوز پیشنهادی", padding=14)
         res.pack(fill="x")
         ttk.Label(res, textvariable=self.result_var, font=C.FONT_RESULT,
                   foreground=C.COLOR_SUCCESS).pack(anchor="w")

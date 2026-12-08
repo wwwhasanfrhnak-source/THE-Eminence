@@ -4,6 +4,7 @@ from tkinter import ttk, messagebox, StringVar
 
 from electrocalc.config import constants as C
 from electrocalc.core import star_delta
+from electrocalc.ui.design_system import icon_button
 from electrocalc.ui.scrollable_frame import ScrollableFrame
 
 
@@ -79,8 +80,8 @@ class StarDeltaTab(ScrollableFrame):
         # ===== دکمه‌ها =====
         btn = ttk.Frame(parent)
         btn.pack(fill="x", pady=(0, 14))
-        ttk.Button(btn, text="محاسبه", command=self.calculate).pack(side="left")
-        ttk.Button(btn, text="پاک کردن", command=self.clear).pack(side="left", padx=8)
+        icon_button(btn, "approve", self.calculate, text="محاسبه").pack(side="left")
+        icon_button(btn, "clear", self.clear).pack(side="left", padx=8)
 
         # ===== نتایج =====
         res_box = ttk.LabelFrame(parent, text="نتیجه", padding=14)

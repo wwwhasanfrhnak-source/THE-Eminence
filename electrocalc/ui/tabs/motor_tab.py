@@ -4,16 +4,25 @@ from tkinter import ttk, messagebox, StringVar
 
 from electrocalc.config import constants as C
 from electrocalc.core import motor
+from electrocalc.core import settings as app_settings
+from electrocalc.ui.design_system import icon_button
+from electrocalc.ui.scrollable_frame import ScrollableFrame
 
 
-class MotorTab(ttk.Frame):
+class MotorTab(ScrollableFrame):
     def __init__(self, parent, app):
         super().__init__(parent, padding=20)
         self.app = app
         self.power_var = StringVar(master=self, value="")
-        self.voltage_var = StringVar(master=self, value="380")
-        self.cos_var = StringVar(master=self, value="0.85")
-        self.eff_var = StringVar(master=self, value="0.9")
+        self.voltage_var = StringVar(
+            master=self,
+            value=str(app_settings.get_float("default_voltage_3ph", 380)))
+        self.cos_var = StringVar(
+            master=self,
+            value=str(app_settings.get_float("default_cos_phi", 0.9)))
+        self.eff_var = StringVar(
+            master=self,
+            value=str(app_settings.get_float("default_efficiency", 0.9)))
         self.phase_var = StringVar(master=self, value="3phase")
         self.result_nom = StringVar(master=self, value="")
         self.result_start = StringVar(master=self, value="")
@@ -21,19 +30,21 @@ class MotorTab(ttk.Frame):
         self.build_ui()
 
     def build_ui(self) -> None:
-        ttk.Label(self, text="⚡  محاسبه موتور", font=C.FONT_TITLE,
+        parent = self.inner
+
+        ttk.Label(parent, text="⚡  محاسبه موتور", font=C.FONT_TITLE,
                   foreground=C.COLOR_HEADER_BG).pack(anchor="w", pady=(0, 6))
-        ttk.Label(self, text="جریان نامی و راه‌انداز موتور را محاسبه کن",
+        ttk.Label(parent, text="جریان نامی و راه‌انداز موتور را محاسبه کن",
                   font=C.FONT_BODY, foreground=C.COLOR_MUTED).pack(anchor="w", pady=(0, 18))
 
-        sys_box = ttk.LabelFrame(self, text="نوع موتور", padding=14)
+        sys_box = ttk.LabelFrame(parent, text="نوع موتور", padding=14)
         sys_box.pack(fill="x", pady=(0, 14))
         ttk.Radiobutton(sys_box, text="سه‌فاز", value="3phase",
                         variable=self.phase_var).pack(anchor="w", pady=3)
         ttk.Radiobutton(sys_box, text="تک‌فاز", value="1phase",
                         variable=self.phase_var).pack(anchor="w", pady=3)
 
-        inp = ttk.LabelFrame(self, text="ورودی‌ها", padding=14)
+        inp = ttk.LabelFrame(parent, text="ورودی‌ها", padding=14)
         inp.pack(fill="x", pady=(0, 14))
 
         rows = [
@@ -52,12 +63,12 @@ class MotorTab(ttk.Frame):
                   font=C.FONT_SMALL, foreground=C.COLOR_MUTED).grid(
             row=4, column=1, sticky="w")
 
-        btn = ttk.Frame(self)
+        btn = ttk.Frame(parent)
         btn.pack(fill="x", pady=(0, 14))
-        ttk.Button(btn, text="محاسبه", command=self.calculate).pack(side="left")
-        ttk.Button(btn, text="پاک کردن", command=self.clear).pack(side="left", padx=8)
+        icon_button(btn, "approve", self.calculate, text="محاسبه").pack(side="left")
+        icon_button(btn, "clear", self.clear).pack(side="left", padx=8)
 
-        res = ttk.LabelFrame(self, text="نتیجه", padding=14)
+        res = ttk.LabelFrame(parent, text="نتیجه", padding=14)
         res.pack(fill="x")
 
         for i, (label, var, color) in enumerate([
@@ -95,19 +106,24 @@ class MotorTab(ttk.Frame):
                 three_phase=three_phase,
             )
 
-            self.result_nom.set(f"{r.nominal_current:.2f}  A")
-            self.result_start.set(f"{r.starting_current:.2f}  A")
-            self.result_factor.set(f"{r.starting_factor:.1f}  ×")
-            self.app.set_status(f"جریان نامی موتور: {r.nominal_current:.2f} A")
+            self.result_nom.set(f"{app_settings.fmt(r.nominal_current)}  A")
+            self.result_start.set(f"{app_settings.fmt(r.starting_current)}  A")
+            self.result_factor.set(
+                f"{app_settings.fmt(r.starting_factor, group=False)}  ×")
+            self.app.set_status(
+                f"جریان نامی موتور: {app_settings.fmt(r.nominal_current)} A")
         except ValueError as e:
             self.clear_results()
             messagebox.showerror("خطای ورودی", str(e))
 
     def clear(self) -> None:
         self.power_var.set("")
-        self.voltage_var.set("380")
-        self.cos_var.set("0.85")
-        self.eff_var.set("0.9")
+        self.voltage_var.set(
+            str(app_settings.get_float("default_voltage_3ph", 380)))
+        self.cos_var.set(
+            str(app_settings.get_float("default_cos_phi", 0.9)))
+        self.eff_var.set(
+            str(app_settings.get_float("default_efficiency", 0.9)))
         self.clear_results()
 
     def clear_results(self) -> None:

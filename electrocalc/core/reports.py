@@ -1,6 +1,7 @@
 """منطق مدیریت گزارش‌ها — با اعلان خودکار."""
 
 from datetime import datetime
+from electrocalc.auth import security
 from electrocalc.data.database import get_connection
 
 
@@ -13,6 +14,7 @@ STATUS_FA = {
 
 def create_report(project_id, author, report_date, title,
                   description="", hours=0.0):
+    security.require("reports.create")
     if not title.strip():
         raise ValueError("عنوان گزارش الزامی است.")
     if not project_id:
@@ -33,14 +35,20 @@ def create_report(project_id, author, report_date, title,
     finally:
         conn.close()
 
-    # ✅ اعلان خودکار به مدیرها
+    security.audit("create", "report", rid,
+                   f"ثبت گزارش {title.strip()}", status="success")
+
+    # ✅ اعلان خودکار به مدیرها (قابل خاموش کردن از تنظیمات)
     try:
-        from electrocalc.core import notifications as notif
-        notif.notify_admins(
-            title="📝 گزارش جدید ثبت شد",
-            message=f"{author} گزارش «{title}» را ثبت کرد",
-            category="report",
-        )
+        from electrocalc.core import settings as app_settings
+        if app_settings.get_setting("notify_new_reports", "1") == "1":
+            from electrocalc.core import notifications as notif
+            notif.notify_admins(
+                title="📝 گزارش جدید ثبت شد",
+                message=f"{author} گزارش «{title}» را ثبت کرد",
+                category="report",
+                permission="reports.approve",
+            )
     except Exception:
         pass
 
@@ -48,6 +56,7 @@ def create_report(project_id, author, report_date, title,
 
 
 def list_reports(search="", author=None, status=None):
+    security.require("reports.view")
     conn = get_connection()
     cur = conn.cursor()
     query = """
@@ -74,6 +83,8 @@ def list_reports(search="", author=None, status=None):
 
 
 def get_report(rid):
+    security.require_any(("reports.view", "reports.approve",
+                          "reports.edit", "reports.delete"))
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("""
@@ -89,6 +100,7 @@ def get_report(rid):
 
 def update_report(rid, project_id, report_date, title,
                   description="", hours=0.0):
+    security.require("reports.edit")
     if not title.strip():
         raise ValueError("عنوان گزارش الزامی است.")
     conn = get_connection()
@@ -102,12 +114,17 @@ def update_report(rid, project_id, report_date, title,
         """, (project_id, report_date, title.strip(),
               description, hours, rid))
         conn.commit()
-        return cur.rowcount > 0
+        changed = cur.rowcount > 0
+        if changed:
+            security.audit("update", "report", rid,
+                           f"ویرایش گزارش {title.strip()}")
+        return changed
     finally:
         conn.close()
 
 
 def approve_report(rid, approved_by):
+    security.require("reports.approve")
     conn = get_connection()
     cur = conn.cursor()
     try:
@@ -119,6 +136,8 @@ def approve_report(rid, approved_by):
         conn.commit()
     finally:
         conn.close()
+    security.audit("approve", "report", rid,
+                   f"تأیید گزارش توسط {approved_by}")
 
     # ✅ اعلان به صاحب گزارش
     try:
@@ -136,6 +155,7 @@ def approve_report(rid, approved_by):
 
 
 def reject_report(rid, approved_by):
+    security.require("reports.approve")
     conn = get_connection()
     cur = conn.cursor()
     try:
@@ -147,6 +167,8 @@ def reject_report(rid, approved_by):
         conn.commit()
     finally:
         conn.close()
+    security.audit("reject", "report", rid,
+                   f"رد گزارش توسط {approved_by}")
 
     # ✅ اعلان به صاحب گزارش
     try:
@@ -164,11 +186,15 @@ def reject_report(rid, approved_by):
 
 
 def delete_report(rid):
+    security.require("reports.delete")
     conn = get_connection()
     cur = conn.cursor()
     try:
         cur.execute("DELETE FROM reports WHERE id = ?", (rid,))
         conn.commit()
-        return cur.rowcount > 0
+        changed = cur.rowcount > 0
+        if changed:
+            security.audit("delete", "report", rid, f"حذف گزارش {rid}")
+        return changed
     finally:
         conn.close()

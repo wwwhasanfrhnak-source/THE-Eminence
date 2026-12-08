@@ -10,6 +10,8 @@ from electrocalc.config import constants as C
 from electrocalc.core import management as mgmt
 from electrocalc.core import projects as proj
 from electrocalc.core import timer as timer_module
+from electrocalc.ui.design_system import fit_dialog, icon_button, pill_button
+from electrocalc.ui.premium_components import PageHeader, harmonize_dialog
 from electrocalc.ui.scrollable_frame import ScrollableFrame
 
 
@@ -24,42 +26,44 @@ class TimesheetTab(ScrollableFrame):
         self.build_ui()
         self.refresh()
 
-    def _is_admin(self):
-        return (self.app.current_user
-                and self.app.current_user["role"] == "admin")
+    def _can(self, permission):
+        user = getattr(self.app, "current_user", None)
+        if not user:
+            return False
+        from electrocalc.auth import permissions as perms_module
+        return perms_module.has_permission(user, permission)
+
+    def _can_see_all(self):
+        return self._can("timesheets.approve")
 
     def build_ui(self):
         parent = self.inner
 
-        ttk.Label(parent, text="⏰  ساعات کار", font=C.FONT_TITLE,
-                  foreground=C.COLOR_HEADER_BG).pack(anchor="w", pady=(0, 6))
-        ttk.Label(parent, text="سابقه ساعات کار همه کاربران",
-                  font=C.FONT_BODY, foreground=C.COLOR_MUTED).pack(anchor="w", pady=(0, 15))
+        header = PageHeader(parent, self.app.palette, title="ساعات کار",
+                            subtitle="سابقه ساعات کار همه کاربران", eyebrow="ثبت زمان")
+        header.pack(fill="x", pady=(0, 14))
 
         bar = ttk.Frame(parent)
         bar.pack(fill="x", pady=(0, 15))
 
-        ttk.Button(bar, text="+ ثبت ساعت",
-                   command=self._new).pack(side="left")
+        if self._can("timesheets.create"):
+            icon_button(bar, "add", self._new).pack(side="left")
 
-        if self._is_admin():
-            ttk.Button(bar, text="🗑 حذف",
-                       command=self._delete).pack(side="left", padx=8)
-            ttk.Button(bar, text="✅ تأیید",
-                       command=self._approve).pack(side="left")
-            ttk.Button(bar, text="❌ رد",
-                       command=self._reject).pack(side="left", padx=8)
+        show_all = self._can_see_all()
+        if self._can("timesheets.delete"):
+            icon_button(bar, "delete", self._delete).pack(side="left", padx=8)
+        if self._can("timesheets.approve"):
+            icon_button(bar, "approve", self._approve).pack(side="left")
+            icon_button(bar, "reject", self._reject).pack(side="left", padx=8)
 
-        ttk.Button(bar, text="🔄 بروزرسانی",
-                   command=self.refresh).pack(side="left", padx=8)
+        icon_button(bar, "refresh", self.refresh).pack(side="left", padx=8)
 
         # ⭐ خروجی
-        ttk.Button(bar, text="📊 Excel",
-                   command=self.export_excel).pack(side="left", padx=8)
-        ttk.Button(bar, text="📄 PDF",
-                   command=self.export_pdf).pack(side="left")
+        if self._can("timesheets.export"):
+            icon_button(bar, "excel", self.export_excel).pack(side="left", padx=8)
+            icon_button(bar, "pdf", self.export_pdf).pack(side="left")
 
-        if self._is_admin():
+        if show_all:
             ttk.Label(bar, text="فیلتر کاربر:",
                       font=C.FONT_BODY).pack(side="left", padx=(15, 5))
             self.filter_user_var = StringVar(value="همه")
@@ -77,7 +81,7 @@ class TimesheetTab(ScrollableFrame):
                   font=C.FONT_HEADER, foreground=C.COLOR_SUCCESS).pack(
             anchor="w", pady=(0, 10))
 
-        if self._is_admin():
+        if show_all:
             cols = ("id", "username", "project", "date", "start",
                     "end", "hours", "status")
         else:
@@ -110,7 +114,8 @@ class TimesheetTab(ScrollableFrame):
             self.tree.delete(i)
 
         username = None
-        if self._is_admin():
+        show_all = self._can_see_all()
+        if show_all:
             fu = self.filter_user_var.get()
             if fu and fu != "همه":
                 username = fu
@@ -125,7 +130,7 @@ class TimesheetTab(ScrollableFrame):
             total_hours += t["hours"] or 0
             status_fa = STATUS_FA.get(t["status"], t["status"])
 
-            if self._is_admin():
+            if show_all:
                 values = (t["id"], t["username"], t["project_name"] or "-",
                           t["work_date"] or "-", t["start_time"] or "-",
                           t["end_time"] or "-", f"{t['hours']:.2f}",
@@ -149,6 +154,9 @@ class TimesheetTab(ScrollableFrame):
         return int(self.tree.item(s[0], "values")[0])
 
     def _new(self):
+        if not self._can("timesheets.create"):
+            messagebox.showerror("دسترسی", "مجوز ثبت ساعت کار را ندارید.")
+            return
         if not proj.list_projects():
             messagebox.showwarning("هشدار", "اول یک پروژه بساز.")
             return
@@ -157,6 +165,9 @@ class TimesheetTab(ScrollableFrame):
                                   if self.app.current_user else ""))
 
     def _delete(self):
+        if not self._can("timesheets.delete"):
+            messagebox.showerror("دسترسی", "مجوز حذف ساعت کار را ندارید.")
+            return
         tid = self._selected_id()
         if not tid:
             return
@@ -166,6 +177,9 @@ class TimesheetTab(ScrollableFrame):
         self.refresh()
 
     def _approve(self):
+        if not self._can("timesheets.approve"):
+            messagebox.showerror("دسترسی", "مجوز تأیید ساعت کار را ندارید.")
+            return
         tid = self._selected_id()
         if not tid:
             return
@@ -175,6 +189,9 @@ class TimesheetTab(ScrollableFrame):
         self.refresh()
 
     def _reject(self):
+        if not self._can("timesheets.approve"):
+            messagebox.showerror("دسترسی", "مجوز رد ساعت کار را ندارید.")
+            return
         tid = self._selected_id()
         if not tid:
             return
@@ -187,7 +204,7 @@ class TimesheetTab(ScrollableFrame):
     # خروجی
     # ========================================================
     def _get_export_data(self):
-        if self._is_admin():
+        if self._can_see_all():
             headers = ["مهندس", "پروژه", "تاریخ", "ورود",
                        "خروج", "ساعت", "وضعیت"]
             start = 1
@@ -203,6 +220,9 @@ class TimesheetTab(ScrollableFrame):
         return headers, rows
 
     def export_excel(self):
+        if not self._can("timesheets.export"):
+            messagebox.showerror("دسترسی", "مجوز خروجی ساعت کار را ندارید.")
+            return
         try:
             from electrocalc.core import export
             headers, rows = self._get_export_data()
@@ -220,6 +240,9 @@ class TimesheetTab(ScrollableFrame):
             messagebox.showerror("خطا", str(e))
 
     def export_pdf(self):
+        if not self._can("timesheets.export"):
+            messagebox.showerror("دسترسی", "مجوز خروجی ساعت کار را ندارید.")
+            return
         try:
             from electrocalc.core import export
             headers, rows = self._get_export_data()
@@ -248,7 +271,7 @@ class TimesheetDialog:
 
         self.win = tk.Toplevel(parent)
         self.win.title("ثبت ساعت کار")
-        self.win.geometry("460x420")
+        fit_dialog(self.win, 460, 420, parent)
         self.win.configure(bg=C.COLOR_BG)
         self.win.transient(parent)
         self.win.grab_set()
@@ -294,11 +317,13 @@ class TimesheetDialog:
 
         btns = tk.Frame(self.win, bg=C.COLOR_BG)
         btns.pack(pady=20)
-        ttk.Button(btns, text="ذخیره", command=self._save).pack(
+        pill_button(btns, "ذخیره", command=self._save).pack(
             side="left", padx=5, ipadx=20, ipady=4)
-        ttk.Button(btns, text="انصراف",
+        pill_button(btns, "انصراف",
                    command=self.win.destroy).pack(
             side="left", padx=5, ipadx=20, ipady=4)
+
+        harmonize_dialog(self.win)
 
     def _save(self):
         try:

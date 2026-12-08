@@ -1,27 +1,62 @@
 """At-rest encryption for the mobile session file on Android.
 
-The AES key lives in the Android Keystore and never leaves it.  On desktop
-(where the Keystore is unavailable) callers fall back to the previous
-permission-protected JSON file.
+The AES key lives in the Android Keystore and never leaves it. Desktop
+development uses a permission-restricted JSON file; Android callers must not
+fall back to plaintext if Keystore encryption fails.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 
 MAGIC = "ECS1"
 _ALIAS = "electrocalc_session_v1"
 
 
+class PlatformDetectionError(RuntimeError):
+    pass
+
+
 def _is_android():
+    android_markers = (
+        "ANDROID_ARGUMENT",
+        "ANDROID_ROOT",
+        "ANDROID_DATA",
+        "P4A_BOOTSTRAP",
+    )
+    android_hint = sys.platform == "android" or any(
+        os.environ.get(name) for name in android_markers
+    )
     try:
         from kivy.utils import platform
-
-        return platform == "android"
-    except Exception:
+    except Exception as exc:
+        if android_hint:
+            raise PlatformDetectionError(
+                "تشخیص امن پلتفرم Android ناموفق بود."
+            ) from exc
+        if sys.platform in ("win32", "darwin", "linux"):
+            return False
+        raise PlatformDetectionError(
+            "پلتفرم اجرا برای ذخیره امن نشست قابل تشخیص نیست."
+        ) from exc
+    if platform == "android":
+        return True
+    if android_hint:
+        raise PlatformDetectionError(
+            "نشانه‌های Android با پلتفرم گزارش‌شده مطابقت ندارند."
+        )
+    if platform in ("win", "win32", "linux", "macosx"):
         return False
+    raise PlatformDetectionError(
+        "پلتفرم اجرا برای ذخیره امن نشست قابل تشخیص نیست."
+    )
+
+
+def is_android():
+    return _is_android()
 
 
 def _write_atomic(path: Path, payload: bytes) -> None:
@@ -70,7 +105,7 @@ def _keystore_key():
 
 
 def write_encrypted(path: Path, payload: bytes) -> bool:
-    if not _is_android():
+    if not is_android():
         return False
     try:
         from jnius import autoclass
@@ -95,7 +130,7 @@ def write_encrypted(path: Path, payload: bytes) -> bool:
 
 
 def read_encrypted(path: Path) -> bytes | None:
-    if not _is_android():
+    if not is_android():
         return None
     try:
         from jnius import autoclass

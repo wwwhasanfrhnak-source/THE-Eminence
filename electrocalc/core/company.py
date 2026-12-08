@@ -4,10 +4,11 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
+from electrocalc.auth import security
 from electrocalc.data.database import get_connection
+from electrocalc.utils.paths import media_dir
 
-ASSETS_DIR = Path(__file__).resolve().parents[2] / "assets"
-ASSETS_DIR.mkdir(exist_ok=True)
+MEDIA_DIR = media_dir()
 
 
 def get_company():
@@ -32,6 +33,7 @@ def save_company(name="", address="", phone="", email="",
                  website="", registration="", tax_id="",
                  economic_code=""):
     """ذخیره اطلاعات شرکت."""
+    security.require("company.edit")
     conn = get_connection()
     cur = conn.cursor()
     try:
@@ -44,18 +46,21 @@ def save_company(name="", address="", phone="", email="",
         """, (name, address, phone, email, website, registration,
               tax_id, economic_code, datetime.now().isoformat()))
         conn.commit()
+        security.audit("update", "company", 1,
+                       "ویرایش اطلاعات شرکت")
         return cur.rowcount > 0
     finally:
         conn.close()
 
 
 def set_logo(source_path):
-    """کپی لوگو به پوشه assets و ذخیره مسیرش."""
+    """کپی لوگو به پوشه‌ی رسانه و ذخیره مسیرش."""
+    security.require("company.edit")
     src = Path(source_path)
     if not src.exists():
         raise ValueError("فایل لوگو پیدا نشد.")
     ext = src.suffix.lower()
-    dest = ASSETS_DIR / f"company_logo{ext}"
+    dest = MEDIA_DIR / f"company_logo{ext}"
     shutil.copy(source_path, dest)
 
     conn = get_connection()
@@ -69,6 +74,7 @@ def set_logo(source_path):
 
 def remove_logo():
     """حذف لوگو."""
+    security.require("company.edit")
     c = get_company()
     if c and c["logo_path"]:
         try:

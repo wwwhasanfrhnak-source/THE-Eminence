@@ -5,14 +5,15 @@ echo ساخت EXE با pyinstaller
 echo ========================================
 
 echo.
-echo پاکسازی...
-rmdir /s /q build 2>nul
-rmdir /s /q dist 2>nul
-del ElectroCalc.spec 2>nul
-
-echo.
 echo ساخت EXE...
-pyinstaller --onefile --windowed ^
+python -m PyInstaller --version >nul 2>&1
+if errorlevel 1 (
+  echo PyInstaller نصب نيست. ابتدا اجرا کنيد:
+  echo python -m pip install -r requirements-build.txt
+  exit /b 1
+)
+
+python -m PyInstaller --onefile --windowed --noconfirm --clean ^
   --icon=assets\icon.ico ^
   --name=ElectroCalc ^
   --add-data "assets;assets" ^
@@ -21,13 +22,9 @@ pyinstaller --onefile --windowed ^
   main.py
 
 echo.
-echo کپی فایل‌های لازم...
-copy electrocalc.db dist\electrocalc.db
-xcopy assets dist\assets\ /E /Y
-mkdir dist\exports 2>nul
-
-echo.
 echo ========================================
 echo تمام! EXE تو پوشه dist
+echo (دیتابیس عمداً همراه برنامه کپی نمی‌شود؛
+echo  در اولین اجرا کنار EXE ساخته می‌شود.)
 echo ========================================
 pause

@@ -1,94 +1,423 @@
-"""تب کاربران — فقط admin."""
+"""پنل مدیریت کاربران، مجوزها، پلتفرم‌ها، نشست‌ها و فعالیت‌ها."""
 
+import shutil
 import tkinter as tk
-from tkinter import ttk, messagebox
+from datetime import datetime
+from pathlib import Path
+from tkinter import ttk, messagebox, filedialog
 
-from electrocalc.auth import users as users_module
+from electrocalc.auth import catalog
 from electrocalc.auth import permissions as perms_module
+from electrocalc.auth import security
+from electrocalc.auth import sessions
+from electrocalc.auth import users as users_module
+from electrocalc.ui.font_system import fa, mono
 from electrocalc.config import constants as C
+from electrocalc.config.themes import active_palette
+from electrocalc.ui.design_system import icon_button, apply_icon, fit_dialog, pill_button
+from electrocalc.ui.premium_components import (
+    PageHeader, family_of, harmonize_dialog,
+)
 from electrocalc.ui.scrollable_frame import ScrollableFrame
 from electrocalc.ui.change_password_dialog import ChangePasswordDialog
 from electrocalc.ui.permissions_dialog import PermissionsDialog
+from electrocalc.ui.user_sessions_dialog import ActivityDialog, SessionsDialog
+from electrocalc.ui.zoom import photo_image
+from electrocalc.utils.avatar import get_avatar
+from electrocalc.utils.paths import media_dir
+
+
+_STATUS_LABELS = catalog.ACCOUNT_STATUS_LABELS
+_PLATFORM_FA = {"windows": "ویندوز", "android": "اندروید"}
+_ROLE_FA = {"admin": "مدیر", "engineer": "مهندس", "viewer": "ناظر"}
+
+# مجوزهای عمومی اولیه برای حساب جدید؛ هیچ دسترسی شغلی از نقش استنتاج نمی‌شود.
+_BASE_NEW_USER_PERMISSIONS = [
+    "app.login", "home.view", "dashboard.view", "notifications.view",
+    "global_search.use", "profile.view", "profile.edit", "settings.personal",
+]
+
+
+def _fmt_time(value):
+    if not value:
+        return "—"
+    return str(value)[:16].replace("T", " ")
+
+
+def _role_text(user):
+    if perms_module.is_superadmin(user):
+        return "مدیر اصلی"
+    return _ROLE_FA.get(user["role"], user["role"] or "—")
+
+
+def _platform_text(user):
+    parts = []
+    if int(user["platform_windows"] or 0):
+        parts.append("ویندوز")
+    if int(user["platform_android"] or 0):
+        parts.append("اندروید")
+    return " / ".join(parts) or "—"
 
 
 class UsersTab(ScrollableFrame):
     def __init__(self, parent, app):
         super().__init__(parent, padding=20)
         self.app = app
+        self.palette = getattr(app, "palette", None) or active_palette()
+        self.family = family_of(self.palette)
+        self._search_job = None
+        self._stat_vars = {}
+        self._rows_by_username = {}
+        self._build_filters()
         self.build_ui()
         self.refresh()
 
+    # ------------------------------------------------------------------
+    # رابط
+    # ------------------------------------------------------------------
+    def _build_filters(self):
+        self.search_var = tk.StringVar()
+        self.search_var.trace_add("write", lambda *_: self._schedule_refresh())
+        self.status_var = tk.StringVar(value="همه (بدون بایگانی)")
+        self.platform_var = tk.StringVar(value="همه پلتفرم‌ها")
+
     def build_ui(self):
         parent = self.inner
+        p = self.palette
 
-        ttk.Label(parent, text="👥  مدیریت کاربران", font=C.FONT_TITLE,
-                  foreground=C.COLOR_HEADER_BG).pack(anchor="w", pady=(0, 6))
-        ttk.Label(parent, text="ساخت، مجوز، فعال/غیرفعال، تایمر",
-                  font=C.FONT_BODY, foreground=C.COLOR_MUTED).pack(anchor="w", pady=(0, 15))
+        header = PageHeader(parent, p, title="مدیریت کاربران",
+                            subtitle="حساب‌ها، مجوزهای اختصاصی، پلتفرم‌ها و نشست‌ها",
+                            eyebrow="دسترسی و امنیت")
+        header.pack(fill="x", pady=(0, 14))
 
+        # نوار اصلی — آیکون‌ها، متن‌ها، ترتیب و عملکردها بدون تغییر.
         btn_frame = ttk.Frame(parent)
-        btn_frame.pack(fill="x", pady=(0, 15))
-        ttk.Button(btn_frame, text="+ کاربر جدید",
-                   command=self._new_user).pack(side="left")
-        ttk.Button(btn_frame, text="🔄 بروزرسانی",
-                   command=self.refresh).pack(side="left", padx=8)
-        ttk.Button(btn_frame, text="🔐 مجوزها",
-                   command=self._edit_permissions).pack(side="left")
-        ttk.Button(btn_frame, text="⏱ تایمر",
-                   command=self._toggle_timer).pack(side="left", padx=8)
-        ttk.Button(btn_frame, text="🔑 تغییر رمز",
-                   command=self._change_password).pack(side="left")
-        ttk.Button(btn_frame, text="🔒 فعال/غیرفعال",
-                   command=self._toggle_active).pack(side="left", padx=8)
-        ttk.Button(btn_frame, text="🗑 حذف",
-                   command=self._delete_user).pack(side="left")
+        btn_frame.pack(fill="x", pady=(0, 10))
+        icon_button(btn_frame, "add_user", self._new_user).pack(side="left")
+        icon_button(btn_frame, "refresh", self.refresh).pack(side="left", padx=8)
+        icon_button(btn_frame, "edit",
+                    self._edit_permissions).pack(side="left")
+        icon_button(btn_frame, "clock",
+                    self._toggle_timer, text="تایمر").pack(side="left", padx=8)
+        icon_button(btn_frame, "permissions",
+                    self._change_password).pack(side="left")
+        icon_button(btn_frame, "approve",
+                    self._toggle_active, text="فعال").pack(side="left", padx=8)
+        icon_button(btn_frame, "delete",
+                    self._delete_user).pack(side="left")
 
-        cols = ("id", "username", "full_name", "role", "active", "timer")
-        self.tree = ttk.Treeview(parent, columns=cols, show="headings", height=12)
-        self.tree.heading("id", text="ID")
-        self.tree.heading("username", text="نام کاربری")
-        self.tree.heading("full_name", text="نام کامل")
-        self.tree.heading("role", text="نقش")
-        self.tree.heading("active", text="وضعیت")
-        self.tree.heading("timer", text="⏱ تایمر")
-        self.tree.column("id", width=45, anchor="center")
-        self.tree.column("username", width=120)
-        self.tree.column("full_name", width=160)
-        self.tree.column("role", width=90, anchor="center")
-        self.tree.column("active", width=90, anchor="center")
-        self.tree.column("timer", width=90, anchor="center")
-        self.tree.pack(fill="both", expand=True)
+        # ابزارهای مدیریتی تکمیلی
+        secondary = tk.Frame(parent, bg=p["bg"])
+        secondary.pack(fill="x", pady=(0, 10))
+        ttk.Button(secondary, text="ویرایش حساب",
+                   command=self._edit_user).pack(side="right", padx=3)
+        ttk.Button(secondary, text="تغییر وضعیت",
+                   command=self._change_status).pack(side="right", padx=3)
+        ttk.Button(secondary, text="نشست‌ها و دستگاه‌ها",
+                   command=self._open_sessions).pack(side="right", padx=3)
+        ttk.Button(secondary, text="فعالیت کاربر",
+                   command=self._open_activity).pack(side="right", padx=3)
+        ttk.Button(secondary, text="ویرایش مجوزها",
+                   command=self._edit_permissions).pack(side="right", padx=3)
+
+        # فیلترها
+        filters = tk.Frame(
+            parent, bg=p["card"], highlightbackground=p["border"],
+            highlightthickness=1, padx=10, pady=8)
+        filters.pack(fill="x", pady=(0, 10))
+
+        search_box = tk.Frame(filters, bg=p["card"])
+        search_box.pack(side="right", fill="x", expand=True)
+        tk.Label(search_box, text="جست‌وجو", bg=p["card"], fg=p["muted"],
+                 font=fa(8, "semibold")).pack(anchor="e")
+        ttk.Entry(search_box, textvariable=self.search_var).pack(
+            fill="x", pady=(2, 0))
+
+        status_box = tk.Frame(filters, bg=p["card"])
+        status_box.pack(side="right", padx=10)
+        tk.Label(status_box, text="وضعیت", bg=p["card"], fg=p["muted"],
+                 font=fa(8, "semibold")).pack(anchor="e")
+        self.status_combo = ttk.Combobox(
+            status_box, textvariable=self.status_var, state="readonly",
+            width=18,
+            values=["همه (بدون بایگانی)", "همه (همراه بایگانی)",
+                    "فعال", "غیرفعال", "مسدود", "بایگانی"])
+        self.status_combo.pack(pady=(2, 0))
+        self.status_combo.bind("<<ComboboxSelected>>",
+                               lambda e: self.refresh())
+
+        platform_box = tk.Frame(filters, bg=p["card"])
+        platform_box.pack(side="right", padx=10)
+        tk.Label(platform_box, text="پلتفرم", bg=p["card"], fg=p["muted"],
+                 font=fa(8, "semibold")).pack(anchor="e")
+        self.platform_combo = ttk.Combobox(
+            platform_box, textvariable=self.platform_var, state="readonly",
+            width=16,
+            values=["همه پلتفرم‌ها", "ویندوز", "اندروید"])
+        self.platform_combo.pack(pady=(2, 0))
+        self.platform_combo.bind("<<ComboboxSelected>>",
+                                 lambda e: self.refresh())
+
+        ttk.Button(filters, text="پاک‌کردن فیلتر",
+                   command=self._reset_filters).pack(side="left", padx=4)
+
+        # کارت‌های خلاصه
+        stats = tk.Frame(parent, bg=p["bg"])
+        stats.pack(fill="x", pady=(0, 10))
+        for index, (key, label, color) in enumerate((
+            ("total", "کل حساب‌ها", p["accent"]),
+            ("active", "فعال", p["success"]),
+            ("restricted", "غیرفعال / مسدود / بایگانی", p["danger"]),
+            ("sessions", "نشست‌های فعال", p["muted"]),
+        )):
+            card = tk.Frame(
+                stats, bg=p["card"], highlightbackground=p["border"],
+                highlightthickness=1, padx=12, pady=8)
+            card.grid(row=0, column=index, sticky="nsew", padx=(0 if index == 0 else 6, 0))
+            stats.columnconfigure(index, weight=1)
+            value_var = tk.StringVar(value="۰")
+            self._stat_vars[key] = value_var
+            tk.Label(card, textvariable=value_var, bg=p["card"],
+                     fg=color, anchor="e",
+                     font=fa(16, "bold")).pack(fill="x")
+            tk.Label(card, text=label, bg=p["card"], fg=p["muted"],
+                     anchor="e", font=fa(8, "regular")).pack(fill="x")
+
+        # جدول
+        table_frame = tk.Frame(parent, bg=p["bg"])
+        table_frame.pack(fill="both", expand=True)
+        cols = ("id", "username", "full_name", "role", "status",
+                "platforms", "sessions", "last_login", "timer")
+        self.tree = ttk.Treeview(table_frame, columns=cols, show="headings",
+                                 height=14)
+        headings = {
+            "id": ("ID", 45),
+            "username": ("نام کاربری", 115),
+            "full_name": ("نام کامل", 150),
+            "role": ("نقش نمایشی", 95),
+            "status": ("وضعیت", 90),
+            "platforms": ("پلتفرم‌ها", 115),
+            "sessions": ("نشست فعال", 75),
+            "last_login": ("آخرین ورود", 125),
+            "timer": ("تایمر", 70),
+        }
+        for key in cols:
+            text, width = headings[key]
+            self.tree.heading(key, text=text)
+            self.tree.column(key, width=width, anchor="center")
+
+        p = self.palette
+        self.tree.tag_configure("blocked", foreground=p["danger"])
+        self.tree.tag_configure("disabled", foreground=p.get("warning", p["muted"]))
+        self.tree.tag_configure("archived", foreground=p["muted"])
+        self.tree.tag_configure("active", foreground=p["text"])
+
+        vsb = ttk.Scrollbar(table_frame, orient="vertical",
+                            command=self.tree.yview)
+        self.tree.configure(yscrollcommand=vsb.set)
+        vsb.pack(side="left", fill="y")
+        self.tree.pack(side="right", fill="both", expand=True)
+        self.tree.bind("<Double-1>", lambda e: self._edit_user())
+        self.tree.bind("<Return>", lambda e: self._edit_user())
+        self.tree.bind("<Button-3>", self._show_context_menu)
+
+        self.context_menu = tk.Menu(self.tree, tearoff=0)
+        self.context_menu.add_command(label="ویرایش حساب",
+                                      command=self._edit_user)
+        self.context_menu.add_command(label="ویرایش مجوزها",
+                                      command=self._edit_permissions)
+        self.context_menu.add_command(label="تغییر وضعیت",
+                                      command=self._change_status)
+        self.context_menu.add_separator()
+        self.context_menu.add_command(label="نشست‌ها و دستگاه‌ها",
+                                      command=self._open_sessions)
+        self.context_menu.add_command(label="فعالیت کاربر",
+                                      command=self._open_activity)
+        self.context_menu.add_separator()
+        self.context_menu.add_command(label="تغییر رمز",
+                                      command=self._change_password)
+        self.context_menu.add_command(label="بایگانی حساب",
+                                      command=self._delete_user)
+
+    # ------------------------------------------------------------------
+    # داده
+    # ------------------------------------------------------------------
+    def _schedule_refresh(self):
+        if self._search_job:
+            try:
+                self.after_cancel(self._search_job)
+            except Exception:
+                pass
+        self._search_job = self.after(300, self.refresh)
+
+    def _reset_filters(self):
+        self.search_var.set("")
+        self.status_var.set("همه (بدون بایگانی)")
+        self.platform_var.set("همه پلتفرم‌ها")
+        self.refresh()
+
+    def _current_filters(self):
+        status_map = {
+            "همه (بدون بایگانی)": (None, False),
+            "همه (همراه بایگانی)": (None, True),
+            "فعال": ("active", False),
+            "غیرفعال": ("disabled", False),
+            "مسدود": ("blocked", False),
+            "بایگانی": ("archived", False),
+        }
+        status, include_archived = status_map.get(
+            self.status_var.get(), (None, False))
+        platform = {
+            "ویندوز": "windows",
+            "اندروید": "android",
+        }.get(self.platform_var.get())
+        return (self.search_var.get() or "").strip(), status, platform, \
+            include_archived
 
     def refresh(self):
+        self._search_job = None
+        selection = self.tree.selection()
+        selected_username = None
+        if selection:
+            selected_username = self._rows_by_username.get(
+                selection[0], {}).get("username")
+
+        search, status, platform, include_archived = self._current_filters()
+        try:
+            if search or status or platform or include_archived:
+                rows = users_module.list_users(
+                    search=search, status=status, platform=platform,
+                    include_archived=include_archived)
+            else:
+                rows = users_module.list_users(include_archived=False)
+        except PermissionError as exc:
+            messagebox.showerror("عدم دسترسی", str(exc),
+                                 parent=self.winfo_toplevel())
+            rows = []
+        except Exception as exc:
+            messagebox.showerror("خطا", str(exc),
+                                 parent=self.winfo_toplevel())
+            rows = []
+
         for item in self.tree.get_children():
             self.tree.delete(item)
-
-        from electrocalc.data.database import get_connection
-        conn = get_connection()
-        cur = conn.cursor()
-        cur.execute("SELECT * FROM users ORDER BY id")
-        rows = cur.fetchall()
-        conn.close()
-
+        self._rows_by_username = {}
+        status_counts = {"active": 0, "restricted": 0, "sessions": 0}
         for row in rows:
-            role_fa = {"admin": "مدیر", "engineer": "مهندس",
-                       "viewer": "ناظر"}.get(row["role"], row["role"])
-            active_fa = "✅ فعال" if row["active"] else "🔒 غیرفعال"
-            has_timer = perms_module.has_permission(row, "use_auto_timer")
-            timer_fa = "✅ دارد" if has_timer else "❌ ندارد"
-            self.tree.insert("", "end", values=(
-                row["id"], row["username"], row["full_name"] or "-",
-                role_fa, active_fa, timer_fa))
+            username = row["username"]
+            self._rows_by_username[str(row["id"])] = dict(row)
+            status_key = row["account_status"] or (
+                "active" if row["active"] else "disabled")
+            timer = "دارد" if perms_module.has_permission(row, "timer.use") \
+                else "ندارد"
+            active_sessions = int(row["active_sessions"] or 0) \
+                if "active_sessions" in row.keys() else 0
+            if status_key == "active":
+                status_counts["active"] += 1
+            else:
+                status_counts["restricted"] += 1
+            status_counts["sessions"] += active_sessions
+            self.tree.insert("", "end", iid=str(row["id"]), tags=(status_key,),
+                             values=(
+                row["id"], username, row["full_name"] or "—",
+                _role_text(row),
+                _STATUS_LABELS.get(status_key, status_key),
+                _platform_text(row), active_sessions,
+                _fmt_time(row["last_login"]) if "last_login" in row.keys()
+                else "—",
+                timer,
+            ))
+            if selected_username == username:
+                self.tree.selection_set(str(row["id"]))
+
+        self._update_stats(len(rows), status_counts)
+
+    def _update_stats(self, total, counts):
+        try:
+            all_rows = users_module.list_users(include_archived=True)
+            active = sum(
+                1 for row in all_rows
+                if (row["account_status"] or "") == "active"
+            )
+            sessions_count = sum(
+                int(row["active_sessions"] or 0)
+                for row in all_rows if "active_sessions" in row.keys()
+            )
+            total = len(all_rows)
+            restricted = sum(
+                1 for row in all_rows
+                if (row["account_status"] or "") != "active"
+            )
+        except Exception:
+            active = counts["active"]
+            restricted = counts["restricted"]
+            sessions_count = counts["sessions"]
+
+        self._stat_vars["total"].set(f"{total:,}")
+        self._stat_vars["active"].set(f"{active:,}")
+        self._stat_vars["restricted"].set(f"{restricted:,}")
+        self._stat_vars["sessions"].set(f"{sessions_count:,}")
+
+    def _selected_user(self):
+        selection = self.tree.selection()
+        if not selection:
+            messagebox.showwarning("انتخاب کاربر",
+                                   "اول یک کاربر را از جدول انتخاب کنید.",
+                                   parent=self.winfo_toplevel())
+            return None
+        row = self._rows_by_username.get(selection[0])
+        if not row:
+            return None
+        fresh = users_module.get_user(row["username"])
+        return fresh or row
 
     def _selected_username(self):
-        sel = self.tree.selection()
-        if not sel:
-            messagebox.showwarning("هشدار", "اول یک کاربر را انتخاب کنید.")
-            return None
-        return self.tree.item(sel[0], "values")[1]
+        user = self._selected_user()
+        return user["username"] if user else None
 
+    def _actor(self):
+        return security.current_actor() or getattr(
+            getattr(self, "app", None), "current_user", None)
+
+    def _show_context_menu(self, event):
+        row_id = self.tree.identify_row(event.y)
+        if row_id:
+            self.tree.selection_set(row_id)
+            try:
+                self.context_menu.tk_popup(event.x_root, event.y_root)
+            finally:
+                self.context_menu.grab_release()
+
+    # ------------------------------------------------------------------
+    # عملیات اصلی (همان دکمه‌ها)
+    # ------------------------------------------------------------------
     def _new_user(self):
+        try:
+            security.require("users.create")
+        except PermissionError as exc:
+            messagebox.showerror("عدم دسترسی", str(exc),
+                                 parent=self.winfo_toplevel())
+            return
         NewUserDialog(self.winfo_toplevel(), on_done=self.refresh)
+
+    def _edit_user(self):
+        user = self._selected_user()
+        if not user:
+            return
+        if perms_module.is_superadmin(user):
+            messagebox.showinfo(
+                "مدیر اصلی",
+                "اطلاعات پروفایل مدیر اصلی از مسیر «ویرایش پروفایل» قابل تغییر است.",
+                parent=self.winfo_toplevel())
+            return
+        try:
+            security.require("users.edit")
+        except PermissionError as exc:
+            messagebox.showerror("عدم دسترسی", str(exc),
+                                 parent=self.winfo_toplevel())
+            return
+        NewUserDialog(self.winfo_toplevel(), on_done=self.refresh,
+                      user_row=user)
 
     def _edit_permissions(self):
         username = self._selected_username()
@@ -98,7 +427,50 @@ class UsersTab(ScrollableFrame):
         if not user_row:
             return
         dlg = PermissionsDialog(self.winfo_toplevel(), username, user_row,
-                                 on_done=self.refresh)
+                                on_done=self.refresh)
+        self.wait_window(dlg.win)
+
+    def _change_status(self):
+        user = self._selected_user()
+        if not user:
+            return
+        if perms_module.is_superadmin(user):
+            messagebox.showerror("خطا", "وضعیت مدیر اصلی قابل تغییر نیست.",
+                                 parent=self.winfo_toplevel())
+            return
+        try:
+            security.require("users.disable")
+        except PermissionError as exc:
+            messagebox.showerror("عدم دسترسی", str(exc),
+                                 parent=self.winfo_toplevel())
+            return
+        StatusDialog(self.winfo_toplevel(), user, on_done=self.refresh)
+
+    def _open_sessions(self):
+        username = self._selected_username()
+        if not username:
+            return
+        try:
+            security.require("users.sessions")
+        except PermissionError as exc:
+            messagebox.showerror("عدم دسترسی", str(exc),
+                                 parent=self.winfo_toplevel())
+            return
+        dlg = SessionsDialog(self.winfo_toplevel(), username,
+                             on_done=self.refresh)
+        self.wait_window(dlg.win)
+
+    def _open_activity(self):
+        username = self._selected_username()
+        if not username:
+            return
+        try:
+            security.require_any(("users.activity", "audit.view"))
+        except PermissionError as exc:
+            messagebox.showerror("عدم دسترسی", str(exc),
+                                 parent=self.winfo_toplevel())
+            return
+        dlg = ActivityDialog(self.winfo_toplevel(), username)
         self.wait_window(dlg.win)
 
     def _toggle_timer(self):
@@ -106,27 +478,34 @@ class UsersTab(ScrollableFrame):
         if not username:
             return
         if username == "admin":
-            messagebox.showerror("خطا", "admin همیشه بدون تایمر است.")
+            messagebox.showerror("خطا", "admin همیشه بدون تایمر است.",
+                                 parent=self.winfo_toplevel())
             return
 
         user = users_module.get_user(username)
         if not user:
             return
 
-        current = perms_module.get_user_permissions(user)
-        if "use_auto_timer" in current:
-            new_list = [p for p in current if p != "use_auto_timer"]
+        actor = self._actor()
+        current = perms_module.get_explicit_permissions(user)
+        if "timer.use" in current:
+            new_list = sorted(current - {"timer.use"})
             action = "غیرفعال"
         else:
-            new_list = current + ["use_auto_timer"]
+            new_list = sorted(current | {"timer.use"})
             action = "فعال"
 
         try:
-            perms_module.set_permissions(username, new_list)
-            messagebox.showinfo("موفق", f"تایمر برای «{username}» {action} شد.")
+            if actor:
+                perms_module.set_permissions_managed(actor, username, new_list)
+            else:
+                perms_module.set_permissions(username, new_list)
+            messagebox.showinfo("موفق", f"تایمر برای «{username}» {action} شد.",
+                                parent=self.winfo_toplevel())
             self.refresh()
         except Exception as e:
-            messagebox.showerror("خطا", str(e))
+            messagebox.showerror("خطا", str(e),
+                                 parent=self.winfo_toplevel())
 
     def _change_password(self):
         username = self._selected_username()
@@ -141,120 +520,501 @@ class UsersTab(ScrollableFrame):
         if not username:
             return
         if username == "admin":
-            messagebox.showerror("خطا", "کاربر admin را نمی‌توان غیرفعال کرد.")
+            messagebox.showerror("خطا", "کاربر admin را نمی‌توان غیرفعال کرد.",
+                                 parent=self.winfo_toplevel())
             return
         try:
-            new_state = users_module.toggle_active(username)
+            new_state = users_module.toggle_active(username, actor=self._actor())
             msg = "کاربر فعال شد." if new_state else "کاربر غیرفعال شد."
-            messagebox.showinfo("موفق", msg)
+            messagebox.showinfo("موفق", msg, parent=self.winfo_toplevel())
             self.refresh()
         except Exception as e:
-            messagebox.showerror("خطا", str(e))
+            messagebox.showerror("خطا", str(e),
+                                 parent=self.winfo_toplevel())
 
     def _delete_user(self):
         username = self._selected_username()
         if not username:
             return
         if username == "admin":
-            messagebox.showerror("خطا", "کاربر admin را نمی‌توان حذف کرد.")
+            messagebox.showerror("خطا", "کاربر admin را نمی‌توان حذف کرد.",
+                                 parent=self.winfo_toplevel())
             return
-        if not messagebox.askyesno("تأیید", f"کاربر «{username}» حذف شود؟"):
+        if not messagebox.askyesno(
+                "بایگانی حساب",
+                f"حساب «{username}» بایگانی شود؟\n\n"
+                "سوابق، پروژه‌ها، گزارش‌ها و اطلاعات ثبت‌شده این کاربر "
+                "حفظ می‌شود و فقط دسترسی او قطع می‌گردد.",
+                parent=self.winfo_toplevel()):
             return
-        from electrocalc.data.database import get_connection
-        conn = get_connection()
-        conn.execute("DELETE FROM users WHERE username = ?", (username,))
-        conn.commit()
-        conn.close()
-        self.refresh()
+        try:
+            users_module.archive_user(self._actor(), username)
+            messagebox.showinfo("موفق", "حساب بایگانی شد و سوابق آن حفظ شد.",
+                                parent=self.winfo_toplevel())
+            self.refresh()
+        except Exception as e:
+            messagebox.showerror("خطا", str(e),
+                                 parent=self.winfo_toplevel())
 
 
-class NewUserDialog:
-    def __init__(self, parent, on_done=None):
+# ======================================================================
+# دیالوگ وضعیت حساب
+# ======================================================================
+class StatusDialog:
+    def __init__(self, parent, user, on_done=None):
+        self.user = user
         self.on_done = on_done
+        self.palette = active_palette()
+        self.family = family_of(self.palette)
         self.win = tk.Toplevel(parent)
-        self.win.title("کاربر جدید")
-        self.win.geometry("420x520")
-        self.win.configure(bg=C.COLOR_BG)
+        self.win.title(f"وضعیت حساب {user['username']}")
         self.win.transient(parent)
         self.win.grab_set()
+        self._center(parent)
         self._build_ui()
+        harmonize_dialog(self.win, self.palette, header=False)
+
+    def _center(self, parent):
+        fit_dialog(self.win, 420, 360, parent)
 
     def _build_ui(self):
-        tk.Label(self.win, text="➕ کاربر جدید", font=C.FONT_TITLE,
-                 bg=C.COLOR_BG, fg=C.COLOR_HEADER_BG).pack(pady=(20, 15))
-        f = tk.Frame(self.win, bg=C.COLOR_BG)
-        f.pack(padx=30, fill="x")
+        p = self.palette
+        head = tk.Frame(self.win, bg=p["card"])
+        head.pack(fill="x")
+        tk.Frame(head, bg=p["accent"], height=4).pack(fill="x")
+        tk.Label(head, text=f"تغییر وضعیت {self.user['username']}",
+                 bg=p["card"], fg=p["text"], anchor="e",
+                 font=fa(14, "bold")).pack(
+            fill="x", padx=18, pady=12)
 
-        self.username_var = tk.StringVar()
-        self.password_var = tk.StringVar()
-        self.fullname_var = tk.StringVar()
-        self.phone_var = tk.StringVar()
-        self.role_var = tk.StringVar(value="engineer")
-        self.timer_var = tk.BooleanVar(value=True)
+        self.status_var = tk.StringVar(
+            value=self.user["account_status"] or "active")
+        body = tk.Frame(self.win, bg=p["bg"])
+        body.pack(fill="both", expand=True, padx=20, pady=12)
+        descriptions = {
+            "active": "کاربر می‌تواند وارد شود.",
+            "disabled": "ورود موقتاً بسته می‌شود؛ اطلاعات حفظ می‌شود.",
+            "blocked": "دسترسی مسدود و همه نشست‌ها لغو می‌شود.",
+            "archived": "حساب بایگانی می‌شود؛ سوابق هرگز حذف نمی‌شود.",
+        }
+        for key in catalog.ACCOUNT_STATUSES:
+            frame = tk.Frame(body, bg=p["card"], padx=10, pady=7)
+            frame.pack(fill="x", pady=3)
+            ttk.Radiobutton(frame, text=_STATUS_LABELS.get(key, key),
+                            value=key, variable=self.status_var).pack(anchor="e")
+            tk.Label(frame, text=descriptions[key], bg=p["card"],
+                     fg=p["muted"], anchor="e",
+                     font=fa(8, "regular")).pack(fill="x")
 
-        rows = [
-            ("نام کاربری:", self.username_var, "entry"),
-            ("رمز عبور:", self.password_var, "pass"),
-            ("نام کامل:", self.fullname_var, "entry"),
-            ("تلفن:", self.phone_var, "entry"),
-        ]
-        for i, (label, var, kind) in enumerate(rows):
-            tk.Label(f, text=label, font=C.FONT_BODY, bg=C.COLOR_BG).grid(
-                row=i, column=0, sticky="w", pady=8)
-            show = "●" if kind == "pass" else ""
-            ttk.Entry(f, textvariable=var, width=20, show=show).grid(
-                row=i, column=1, pady=8, sticky="ew")
+        btns = tk.Frame(self.win, bg=p["bg"])
+        btns.pack(fill="x", padx=20, pady=(0, 14))
+        pill_button(btns, "ذخیره", command=self._save).pack(
+            side="left", padx=4)
+        pill_button(btns, "انصراف", command=self.win.destroy).pack(
+            side="left", padx=4)
 
-        tk.Label(f, text="نقش:", font=C.FONT_BODY, bg=C.COLOR_BG).grid(
-            row=4, column=0, sticky="w", pady=8)
-        role_frame = tk.Frame(f, bg=C.COLOR_BG)
-        role_frame.grid(row=4, column=1, sticky="ew", pady=8)
-        for val, txt in [("engineer", "مهندس"), ("viewer", "ناظر"),
-                          ("admin", "مدیر")]:
-            ttk.Radiobutton(role_frame, text=txt, value=val,
-                            variable=self.role_var).pack(side="left", padx=5)
+    def _save(self):
+        actor = security.current_actor()
+        try:
+            users_module.set_account_status(
+                actor, self.user["username"], self.status_var.get())
+            if self.on_done:
+                self.on_done()
+            self.win.destroy()
+        except Exception as exc:
+            messagebox.showerror("خطا", str(exc), parent=self.win)
 
-        tk.Checkbutton(f, text="⏱  استفاده از تایمر خودکار",
-                       variable=self.timer_var,
-                       bg=C.COLOR_BG, fg=C.COLOR_TEXT,
-                       activebackground=C.COLOR_BG,
-                       font=C.FONT_BODY, anchor="e").grid(
-            row=5, column=0, columnspan=2, sticky="e", pady=10)
 
-        f.columnconfigure(1, weight=1)
+# ======================================================================
+# دیالوگ ساخت/ویرایش حساب
+# ======================================================================
+class NewUserDialog:
+    def __init__(self, parent, on_done=None, user_row=None):
+        self.on_done = on_done
+        self.user_row = dict(user_row) if user_row is not None else None
+        self.is_edit = self.user_row is not None
+        self.actor = security.current_actor()
+        self.palette = active_palette()
+        self.family = family_of(self.palette)
+        self._avatar_photo = None
+        self._avatar_changed = False
+        self._avatar_cleared = False
 
-        btns = tk.Frame(self.win, bg=C.COLOR_BG)
-        btns.pack(pady=20)
-        ttk.Button(btns, text="ذخیره", command=self._save).pack(
-            side="left", padx=5, ipadx=15, ipady=3)
-        ttk.Button(btns, text="انصراف", command=self.win.destroy).pack(
-            side="left", padx=5, ipadx=15, ipady=3)
+        self.win = tk.Toplevel(parent)
+        self.win.title("ویرایش حساب" if self.is_edit else "کاربر جدید")
+        self.win.minsize(680, 560)
+        self.win.transient(parent)
+        self.win.grab_set()
+        self._center(parent)
+        self._build_ui()
+        harmonize_dialog(self.win, self.palette, header=False)
+
+    def _center(self, parent):
+        self.win.update_idletasks()
+        fit_dialog(self.win, 760, 760, parent)
+
+    # ------------------------------------------------------------------
+    def _build_ui(self):
+        p = self.palette
+        head = tk.Frame(self.win, bg=p["card"])
+        head.pack(fill="x")
+        tk.Frame(head, bg=p["accent"], height=4).pack(fill="x")
+        title = "ویرایش حساب" if self.is_edit else "کاربر جدید"
+        tk.Label(head, text=title, bg=p["card"], fg=p["text"],
+                 anchor="e", font=fa(16, "bold")).pack(
+            fill="x", padx=20, pady=(12, 2))
+        subtitle = "مجوزها مستقل از نقش نمایشی تعیین می‌شوند."
+        tk.Label(head, text=subtitle, bg=p["card"], fg=p["muted"],
+                 anchor="e", font=fa(8, "regular")).pack(
+            fill="x", padx=20, pady=(0, 10))
+
+        container = tk.Frame(self.win, bg=p["bg"])
+        container.pack(fill="both", expand=True, padx=14, pady=10)
+        canvas = tk.Canvas(container, bg=p["bg"], highlightthickness=0)
+        sb = ttk.Scrollbar(container, orient="vertical",
+                           command=canvas.yview)
+        canvas.configure(yscrollcommand=sb.set)
+        sb.pack(side="left", fill="y")
+        canvas.pack(side="right", fill="both", expand=True)
+        body = tk.Frame(canvas, bg=p["bg"])
+        body_window = canvas.create_window((0, 0), window=body, anchor="nw")
+        body.bind(
+            "<Configure>",
+            lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind(
+            "<Configure>",
+            lambda e: canvas.itemconfigure(body_window, width=e.width))
+        self.body = body
+
+        self._build_identity(body)
+        self._build_platform_status(body)
+        if self.is_edit:
+            self._build_avatar(body)
+        self._build_notes(body)
+
+        btns = tk.Frame(self.win, bg=p["bg"])
+        btns.pack(fill="x", padx=16, pady=(0, 12))
+        save_btn = pill_button(btns, "ذخیره", command=self._save)
+        save_btn.pack(side="left", padx=4, ipadx=18, ipady=4)
+        pill_button(btns, "انصراف", command=self.win.destroy).pack(
+            side="left", padx=4, ipadx=18, ipady=4)
+
+    def _card(self, parent, title):
+        p = self.palette
+        card = tk.Frame(parent, bg=p["card"], highlightbackground=p["border"],
+                        highlightthickness=1, padx=14, pady=12)
+        card.pack(fill="x", pady=(0, 10))
+        tk.Label(card, text=title, bg=p["card"], fg=p["text"], anchor="e",
+                 font=fa(11, "semibold")).pack(fill="x", pady=(0, 8))
+        content = tk.Frame(card, bg=p["card"])
+        content.pack(fill="x")
+        return content
+
+    def _field(self, parent, row, label, variable, show=""):
+        p = self.palette
+        tk.Label(parent, text=label, bg=p["card"], fg=p["muted"],
+                 anchor="e", font=fa(8, "semibold")).grid(
+            row=row, column=1, sticky="e", padx=(0, 8), pady=4)
+        entry = ttk.Entry(parent, textvariable=variable, show=show)
+        entry.grid(row=row, column=0, sticky="ew", pady=4)
+        parent.columnconfigure(0, weight=1)
+        return entry
+
+    def _build_identity(self, parent):
+        user = self.user_row or {}
+        card = self._card(parent, "مشخصات حساب")
+        card.columnconfigure(0, weight=1)
+
+        self.username_var = tk.StringVar(value=user.get("username", ""))
+        self.username_entry = self._field(
+            card, 0, "نام کاربری", self.username_var)
+        if self.is_edit:
+            self.username_entry.configure(state="disabled")
+
+        self.fullname_var = tk.StringVar(value=user.get("full_name", "") or "")
+        self._field(card, 1, "نام و نام خانوادگی", self.fullname_var)
+
+        self.phone_var = tk.StringVar(value=user.get("phone", "") or "")
+        self._field(card, 2, "تلفن", self.phone_var)
+
+        self.job_var = tk.StringVar(value=user.get("job_title", "") or "")
+        self._field(card, 3, "عنوان شغلی", self.job_var)
+
+        if not self.is_edit:
+            self.password_var = tk.StringVar()
+            self.password_entry = self._field(
+                card, 4, "رمز عبور", self.password_var, show="●")
+            tk.Label(card, text="حداقل ۶ کاراکتر", bg=self.palette["card"],
+                     fg=self.palette["muted"], anchor="e",
+                     font=fa(8, "regular")).grid(
+                row=5, column=0, sticky="e", pady=(0, 2))
+
+        # نقش نمایشی
+        self.role_var = tk.StringVar(value=user.get("role", "engineer"))
+        role_frame = tk.Frame(card, bg=self.palette["card"])
+        role_frame.grid(row=6, column=0, columnspan=2, sticky="ew", pady=4)
+        tk.Label(role_frame, text="نقش نمایشی", bg=self.palette["card"],
+                 fg=self.palette["muted"], anchor="e",
+                 font=fa(8, "semibold")).pack(side="right", padx=(0, 8))
+        role_values = ["engineer", "viewer"]
+        if self.actor is None or perms_module.is_superadmin(self.actor):
+            role_values.append("admin")
+        self.role_combo = ttk.Combobox(
+            role_frame, textvariable=self.role_var, state="readonly",
+            values=role_values, width=16)
+        self.role_combo.pack(side="right")
+        if self.is_edit:
+            self.role_combo.configure(state="disabled")
+        tk.Label(role_frame,
+                 text="نقش تنها یک برچسب است و مجوزی ایجاد نمی‌کند.",
+                 bg=self.palette["card"], fg=self.palette["muted"],
+                 font=fa(8, "regular")).pack(side="right", padx=10)
+
+    def _build_platform_status(self, parent):
+        p = self.palette
+        user = self.user_row or {}
+        card = self._card(parent, "پلتفرم، دستگاه و وضعیت")
+
+        self.windows_var = tk.BooleanVar(
+            value=bool(int(user.get("platform_windows", 1) or 0)))
+        self.android_var = tk.BooleanVar(
+            value=bool(int(user.get("platform_android", 1) or 0)))
+        platforms = tk.Frame(card, bg=p["card"])
+        platforms.pack(fill="x", pady=3)
+        tk.Label(platforms, text="پلتفرم‌های مجاز", bg=p["card"],
+                 fg=p["muted"], anchor="e",
+                 font=fa(8, "semibold")).pack(side="right", padx=(0, 10))
+        ttk.Checkbutton(platforms, text="ویندوز",
+                        variable=self.windows_var).pack(side="right", padx=6)
+        ttk.Checkbutton(platforms, text="اندروید",
+                        variable=self.android_var).pack(side="right", padx=6)
+
+        self.restriction_var = tk.BooleanVar(
+            value=bool(int(user.get("device_restriction", 0) or 0)))
+        ttk.Checkbutton(
+            card, text="دستگاه‌های جدید باید توسط مدیر تأیید شوند",
+            variable=self.restriction_var).pack(anchor="e", pady=4)
+
+        status_frame = tk.Frame(card, bg=p["card"])
+        status_frame.pack(fill="x", pady=4)
+        tk.Label(status_frame, text="وضعیت حساب", bg=p["card"],
+                 fg=p["muted"], anchor="e",
+                 font=fa(8, "semibold")).pack(side="right", padx=(0, 8))
+        current_status = user.get("account_status", "active") or "active"
+        self.status_var = tk.StringVar(value=current_status)
+        status_values = ["active", "disabled", "blocked"]
+        if self.is_edit:
+            status_values.append("archived")
+        self.status_combo = ttk.Combobox(
+            status_frame, textvariable=self.status_var, state="readonly",
+            values=status_values, width=16)
+        self.status_combo.pack(side="right")
+
+        if self.is_edit:
+            meta = tk.Frame(card, bg=p["card"])
+            meta.pack(fill="x", pady=(8, 0))
+            tk.Label(
+                meta,
+                text=(f"آخرین ورود: "
+                      f"{_fmt_time(user.get('last_login'))}"
+                      f"    •    ایجاد: {_fmt_time(user.get('created_at'))}"),
+                bg=p["card"], fg=p["muted"], anchor="e",
+                font=fa(8, "regular")).pack(fill="x")
+
+    def _build_avatar(self, parent):
+        p = self.palette
+        card = self._card(parent, "تصویر پروفایل")
+        row = tk.Frame(card, bg=p["card"])
+        row.pack(fill="x")
+        self.avatar_label = tk.Label(card, bg=p["card"])
+        self.avatar_label.pack(side="right", padx=8)
+        self._load_avatar()
+        btns = tk.Frame(row, bg=p["card"])
+        btns.pack(side="right", fill="x", expand=True)
+        ttk.Button(btns, text="انتخاب تصویر",
+                   command=self._choose_avatar).pack(anchor="e", pady=3)
+        ttk.Button(btns, text="حذف تصویر",
+                   command=self._clear_avatar).pack(anchor="e", pady=3)
+
+    def _build_notes(self, parent):
+        p = self.palette
+        card = self._card(parent, "یادداشت")
+        self.notes_text = tk.Text(
+            card, height=3, wrap="word", bg=p["card"], fg=p["text"],
+            insertbackground=p["text"], relief="flat",
+            highlightbackground=p["border"], highlightthickness=1,
+            font=fa(9, "regular"))
+        self.notes_text.pack(fill="x")
+        notes = (self.user_row or {}).get("notes", "") or ""
+        self.notes_text.insert("1.0", notes)
+
+    def _load_avatar(self):
+        if not self.is_edit:
+            return
+        user = users_module.get_user(self.user_row["username"])
+        image = get_avatar(user, 90)
+        if image:
+            self.avatar_label.configure(image=image)
+            self.avatar_label.image = image
+            self._avatar_photo = image
+        else:
+            self.avatar_label.configure(image="", text="بدون تصویر",
+                                        fg=self.palette["muted"])
+
+    def _choose_avatar(self):
+        path = filedialog.askopenfilename(
+            parent=self.win, title="انتخاب عکس پروفایل",
+            filetypes=[("تصویر", "*.png *.jpg *.jpeg *.bmp")])
+        if not path:
+            return
+        self._avatar_source = path
+        self._avatar_changed = True
+        self._avatar_cleared = False
+        try:
+            from PIL import Image
+            image = Image.open(path).convert("RGBA").resize(
+                (90, 90), Image.LANCZOS)
+            photo = photo_image(image)
+            self.avatar_label.configure(image=photo, text="")
+            self.avatar_label.image = photo
+            self._avatar_photo = photo
+        except Exception:
+            pass
+
+    def _clear_avatar(self):
+        self._avatar_changed = False
+        self._avatar_cleared = True
+        self.avatar_label.configure(image="", text="بدون تصویر",
+                                    fg=self.palette["muted"])
+
+    def _apply_avatar(self, username):
+        if not self.is_edit and not self._avatar_changed:
+            return
+        if self._avatar_cleared:
+            users_module.set_avatar(username, "", actor=self.actor)
+            return
+        if self._avatar_changed:
+            src = Path(getattr(self, "_avatar_source", ""))
+            if not src.exists():
+                return
+            ext = src.suffix.lower() or ".png"
+            dest = media_dir() / \
+                f"avatar_{username}_{datetime.now().strftime('%Y%m%d%H%M%S')}{ext}"
+            shutil.copy(src, dest)
+            users_module.set_avatar(username, str(dest), actor=self.actor)
+
+    # ------------------------------------------------------------------
+    def _validate(self):
+        username = self.username_var.get().strip()
+        if not self.is_edit:
+            if not username:
+                raise ValueError("نام کاربری الزامی است.")
+            if " " in username or len(username) < 3:
+                raise ValueError(
+                    "نام کاربری باید حداقل ۳ کاراکتر و بدون فاصله باشد.")
+            password = self.password_var.get()
+            if len(password) < 6:
+                raise ValueError("رمز عبور باید حداقل ۶ کاراکتر باشد.")
+        if not self.windows_var.get() and not self.android_var.get():
+            raise ValueError("حداقل یک پلتفرم باید فعال باشد.")
+        if not self.is_edit:
+            return username, self.password_var.get()
+        return username, None
 
     def _save(self):
         try:
-            un = self.username_var.get().strip()
-            pw = self.password_var.get()
-            if not un or not pw:
-                messagebox.showerror("خطا", "نام کاربری و رمز الزامی است.",
-                                     parent=self.win)
-                return
-            if len(pw) < 6:
-                messagebox.showerror("خطا", "رمز باید حداقل ۶ کاراکتر باشد.",
-                                     parent=self.win)
+            username, password = self._validate()
+            actor = self.actor
+            if not actor:
+                raise PermissionError(
+                    "برای مدیریت حساب‌ها باید با یک حساب معتبر وارد شوید.")
+            notes = self.notes_text.get("1.0", "end").strip()
+            if self.is_edit:
+                users_module.update_profile(
+                    username,
+                    full_name=self.fullname_var.get().strip(),
+                    phone=self.phone_var.get().strip(),
+                    job_title=self.job_var.get().strip(),
+                    notes=notes,
+                    actor=actor,
+                )
+                fresh = users_module.get_user(username)
+                old_windows = bool(int(fresh["platform_windows"] or 0))
+                old_android = bool(int(fresh["platform_android"] or 0))
+                old_restriction = bool(int(fresh["device_restriction"] or 0))
+                if (old_windows != self.windows_var.get()
+                        or old_android != self.android_var.get()
+                        or old_restriction != self.restriction_var.get()):
+                    users_module.set_platform_access(
+                        actor, username,
+                        self.windows_var.get(), self.android_var.get(),
+                        device_restriction=self.restriction_var.get())
+                if (fresh["account_status"] or "active") != self.status_var.get():
+                    users_module.set_account_status(
+                        actor, username, self.status_var.get())
+                self._apply_avatar(username)
+                messagebox.showinfo("موفق", "حساب به‌روزرسانی شد.",
+                                    parent=self.win)
+                if self.on_done:
+                    self.on_done()
+                self.win.destroy()
                 return
 
-            users_module.create_user(
-                username=un, password=pw,
+            users_module.create_managed_user(
+                actor,
+                username=username,
+                password=password,
                 full_name=self.fullname_var.get().strip(),
                 role=self.role_var.get(),
-                phone=self.phone_var.get().strip())
-
-            if self.timer_var.get():
-                perms_module.set_permissions(un, ["use_auto_timer"])
-
-            messagebox.showinfo("موفق", "کاربر ساخته شد.", parent=self.win)
-            self.win.destroy()
+                phone=self.phone_var.get().strip(),
+                job_title=self.job_var.get().strip(),
+                notes=notes,
+                platform_windows=self.windows_var.get(),
+                platform_android=self.android_var.get(),
+                account_status=self.status_var.get(),
+                device_restriction=self.restriction_var.get(),
+                permissions_list=list(_BASE_NEW_USER_PERMISSIONS),
+            )
+            self._apply_avatar(username)
             if self.on_done:
                 self.on_done()
-        except Exception as e:
-            messagebox.showerror("خطا", str(e), parent=self.win)
+            messagebox.showinfo(
+                "موفق",
+                f"حساب «{username}» ساخته شد.\n"
+                "برای دسترسی بیشتر، مجوزهای اختصاصی را تنظیم کنید.",
+                parent=self.win)
+            if messagebox.askyesno(
+                    "ادامه",
+                    "مجوزهای این حساب را اکنون تنظیم می‌کنید؟",
+                    parent=self.win):
+                fresh = users_module.get_user(username)
+                dlg = PermissionsDialog(self.win, username, fresh,
+                                        on_done=self.on_done)
+                self.win.wait_window(dlg.win)
+            if messagebox.askyesno(
+                    "ساخت پیوسته",
+                    "کاربر دیگری هم می‌سازید؟",
+                    parent=self.win):
+                self._reset_form()
+            else:
+                self.win.destroy()
+        except Exception as exc:
+            messagebox.showerror("خطا", str(exc), parent=self.win)
+
+    def _reset_form(self):
+        self.username_var.set("")
+        self.fullname_var.set("")
+        self.phone_var.set("")
+        self.job_var.set("")
+        if hasattr(self, "password_var"):
+            self.password_var.set("")
+        self.notes_text.delete("1.0", "end")
+        self.windows_var.set(True)
+        self.android_var.set(True)
+        self.restriction_var.set(False)
+        self.status_var.set("active")
+        self.role_var.set("engineer")
+        try:
+            self.username_entry.focus_set()
+        except Exception:
+            pass

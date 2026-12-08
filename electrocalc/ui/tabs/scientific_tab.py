@@ -2,16 +2,18 @@
 
 import math
 import tkinter as tk
-from tkinter import ttk
 
+from electrocalc.ui.font_system import fa, mono
 from electrocalc.config import constants as C
+from electrocalc.ui.premium_components import PageHeader
+from electrocalc.ui.scrollable_frame import ScrollableFrame
 
 
-class ScientificTab(ttk.Frame):
+class ScientificTab(ScrollableFrame):
     """ماشین حساب مهندسی با همه امکانات CASIO."""
 
     def __init__(self, parent, app):
-        super().__init__(parent)
+        super().__init__(parent, padding=14, bg=app.palette["bg"])
         self.app = app
         self.palette = app.palette
 
@@ -35,23 +37,24 @@ class ScientificTab(ttk.Frame):
     # ========================================================
     def build_ui(self):
         p = self.palette
+        parent = self.inner
 
         # ========== هدر ==========
-        header = tk.Frame(self, bg=p["bg"])
-        header.pack(fill="x", padx=15, pady=(15, 8))
-
-        tk.Label(header, text="🔬  ماشین حساب مهندسی",
-                 font=("Segoe UI", 16, "bold"),
-                 bg=p["bg"], fg=p["h_start"],
-                 anchor="e").pack(side="right")
+        header = PageHeader(
+            parent, p,
+            title="ماشین حساب مهندسی",
+            subtitle="توابع مثلثاتی، حافظه و متغیرها با صفحه‌کلید کامل",
+            eyebrow="محاسبات پیشرفته",
+        )
+        header.pack(fill="x", pady=(0, 12))
 
         # اندیکاتور حالت
-        ind_frame = tk.Frame(header, bg=p["bg"])
+        ind_frame = tk.Frame(header.actions, bg=p["bg"])
         ind_frame.pack(side="left")
 
         self.mode_ind = tk.Label(
             ind_frame, text="DEG",
-            font=("Consolas", 9, "bold"),
+            font=mono(9, "semibold"),
             bg=p["accent"], fg="white",
             padx=8, pady=3,
         )
@@ -59,7 +62,7 @@ class ScientificTab(ttk.Frame):
 
         self.shift_ind = tk.Label(
             ind_frame, text="SHIFT",
-            font=("Consolas", 9, "bold"),
+            font=mono(9, "semibold"),
             bg=p["bg"], fg=p["muted"],
             padx=8, pady=3,
         )
@@ -67,7 +70,7 @@ class ScientificTab(ttk.Frame):
 
         self.alpha_ind = tk.Label(
             ind_frame, text="ALPHA",
-            font=("Consolas", 9, "bold"),
+            font=mono(9, "semibold"),
             bg=p["bg"], fg=p["muted"],
             padx=8, pady=3,
         )
@@ -75,7 +78,7 @@ class ScientificTab(ttk.Frame):
 
         self.mem_ind = tk.Label(
             ind_frame, text="M",
-            font=("Consolas", 9, "bold"),
+            font=mono(9, "semibold"),
             bg=p["bg"], fg=p["muted"],
             padx=8, pady=3,
         )
@@ -83,11 +86,11 @@ class ScientificTab(ttk.Frame):
 
         # ========== نمایشگر ==========
         disp_frame = tk.Frame(
-            self, bg=p["card"],
+            parent, bg=p["card"],
             highlightbackground=p["border"],
-            highlightthickness=2,
+            highlightthickness=1,
         )
-        disp_frame.pack(fill="x", padx=15, pady=(0, 12))
+        disp_frame.pack(fill="x", padx=0, pady=(0, 12))
 
         # خط وضعیت بالا
         status_row = tk.Frame(disp_frame, bg=p["card"])
@@ -95,13 +98,13 @@ class ScientificTab(ttk.Frame):
 
         self.status_var = tk.StringVar(value="")
         tk.Label(status_row, textvariable=self.status_var,
-                 font=("Consolas", 9),
+                 font=mono(9, "regular"),
                  bg=p["card"], fg=p["muted"],
                  anchor="w").pack(side="left")
 
         self.mem_display = tk.StringVar(value="")
         tk.Label(status_row, textvariable=self.mem_display,
-                 font=("Consolas", 9, "bold"),
+                 font=mono(9, "semibold"),
                  bg=p["card"], fg=p["accent"],
                  anchor="e").pack(side="right")
 
@@ -109,7 +112,7 @@ class ScientificTab(ttk.Frame):
         self.display_var = tk.StringVar(value="0")
         disp = tk.Entry(
             disp_frame, textvariable=self.display_var,
-            font=("Consolas", 20, "bold"),
+            font=mono(20, "bold"),
             bg=p["card"], fg=p["text"],
             relief="flat", bd=0, justify="right",
             insertbackground=p["text"],
@@ -120,12 +123,12 @@ class ScientificTab(ttk.Frame):
         # پیش‌نمایش
         self.result_var = tk.StringVar(value="")
         tk.Label(disp_frame, textvariable=self.result_var,
-                 font=("Consolas", 14),
+                 font=mono(14, "regular"),
                  bg=p["card"], fg=p["success"],
                  anchor="e", height=1).pack(fill="x", padx=15, pady=(0, 12))
 
         # ========== دکمه‌ها ==========
-        btn_container = tk.Frame(self, bg=p["bg"])
+        btn_container = tk.Frame(parent, bg=p["bg"])
         btn_container.pack(fill="both", expand=True, padx=15, pady=(0, 15))
 
         # 7 ستون
@@ -219,7 +222,7 @@ class ScientificTab(ttk.Frame):
 
         eq_btn = tk.Button(
             btn_frame, text="=",
-            font=("Segoe UI", 18, "bold"),
+            font=fa(18, "bold"),
             bg=p["success"], fg="white",
             activebackground="#0d9668",
             relief="flat", bd=0, cursor="hand2",
@@ -253,7 +256,7 @@ class ScientificTab(ttk.Frame):
 
         btn = tk.Button(
             parent, text=label,
-            font=("Segoe UI", 10, "bold"),
+            font=fa(10, "semibold"),
             bg=bg, fg=fg,
             activebackground=hover, activeforeground=fg,
             relief="flat", bd=0, cursor="hand2",

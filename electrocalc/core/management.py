@@ -6,16 +6,28 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
+from electrocalc.auth import security
 from electrocalc.data.database import get_connection
+from electrocalc.utils.paths import uploads_dir
 
 # پوشه آپلود
-UPLOADS_DIR = Path(__file__).resolve().parents[2] / "uploads"
-UPLOADS_DIR.mkdir(exist_ok=True)
+UPLOADS_DIR = uploads_dir()
 
 
 # ==================== ساعات کار ====================
+def _own_name(name, elevated_permission):
+    """جلوگیری از ثبت به نام کاربر دیگر بدون مجوز بالاتر."""
+    actor = security.actor_username()
+    if actor and name and str(name) != actor:
+        if not security.has(elevated_permission):
+            raise PermissionError("ثبت به نام کاربر دیگر مجاز نیست.")
+    return name
+
+
 def create_timesheet(username, project_id, work_date, start_time, end_time,
                      hours, description=""):
+    security.require("timesheets.create")
+    _own_name(username, "timesheets.approve")
     conn = get_connection()
     cur = conn.cursor()
     try:
@@ -27,12 +39,16 @@ def create_timesheet(username, project_id, work_date, start_time, end_time,
         """, (username, project_id, work_date, start_time, end_time,
               hours, description, datetime.now().isoformat()))
         conn.commit()
-        return cur.lastrowid
+        tid = cur.lastrowid
     finally:
         conn.close()
+    security.audit("create", "timesheet", tid,
+                   f"ثبت {hours} ساعت برای {username}")
+    return tid
 
 
 def list_timesheets(username=None, status=None):
+    security.require("timesheets.view")
     conn = get_connection()
     cur = conn.cursor()
     query = """
@@ -56,16 +72,20 @@ def list_timesheets(username=None, status=None):
 
 
 def delete_timesheet(tid):
+    security.require("timesheets.delete")
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("DELETE FROM timesheets WHERE id = ?", (tid,))
     conn.commit()
     conn.close()
+    security.audit("delete", "timesheet", tid, "حذف ساعت کار")
 
 
 # ==================== مصالح ====================
 def create_material(project_id, name, quantity, unit, unit_price,
                     description="", created_by="", material_date=""):
+    security.require("materials.create")
+    _own_name(created_by, "materials.approve")
     total = quantity * unit_price
     conn = get_connection()
     cur = conn.cursor()
@@ -90,14 +110,18 @@ def create_material(project_id, name, quantity, unit, unit_price,
             title="🔧 مصالح جدید ثبت شد",
             message=f"{created_by} مصالح «{name}» را ثبت کرد",
             category="info",
+            permission="materials.approve",
         )
     except Exception:
         pass
 
+    security.audit("create", "material", mid,
+                   f"ثبت مصالح «{name}»")
     return mid
 
 
 def list_materials(created_by=None, status=None):
+    security.require("materials.view")
     conn = get_connection()
     cur = conn.cursor()
     query = """
@@ -121,16 +145,20 @@ def list_materials(created_by=None, status=None):
 
 
 def delete_material(mid):
+    security.require("materials.delete")
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("DELETE FROM materials WHERE id = ?", (mid,))
     conn.commit()
     conn.close()
+    security.audit("delete", "material", mid, "حذف مصالح")
 
 
 # ==================== هزینه‌ها ====================
 def create_expense(project_id, title, amount, category="",
                    description="", created_by="", expense_date=""):
+    security.require("finance.expense.create")
+    _own_name(created_by, "finance.expense.edit")
     conn = get_connection()
     cur = conn.cursor()
     try:
@@ -146,21 +174,27 @@ def create_expense(project_id, title, amount, category="",
     finally:
         conn.close()
 
-    # ✅ اعلان به مدیرها
+    # ✅ اعلان به مدیرها (قابل خاموش کردن از تنظیمات)
     try:
-        from electrocalc.core import notifications as notif
-        notif.notify_admins(
-            title="💰 هزینه جدید ثبت شد",
-            message=f"{created_by} هزینه «{title}» را ثبت کرد",
-            category="expense",
-        )
+        from electrocalc.core import settings as app_settings
+        if app_settings.get_setting("notify_new_expenses", "1") == "1":
+            from electrocalc.core import notifications as notif
+            notif.notify_admins(
+                title="💰 هزینه جدید ثبت شد",
+                message=f"{created_by} هزینه «{title}» را ثبت کرد",
+                category="expense",
+                permission="finance.reports_view",
+            )
     except Exception:
         pass
 
+    security.audit("create", "expense", eid,
+                   f"ثبت هزینه «{title}» به مبلغ {amount}")
     return eid
 
 
 def list_expenses(created_by=None, status=None):
+    security.require("finance.view")
     conn = get_connection()
     cur = conn.cursor()
     query = """
@@ -184,15 +218,19 @@ def list_expenses(created_by=None, status=None):
 
 
 def delete_expense(eid):
+    security.require("finance.expense.delete")
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("DELETE FROM expenses WHERE id = ?", (eid,))
     conn.commit()
     conn.close()
+    security.audit("delete", "expense", eid, "حذف هزینه")
 
 
 # ==================== فایل‌ها ====================
 def create_file(project_id, title, source_path, uploaded_by="", description=""):
+    security.require("files.upload")
+    _own_name(uploaded_by, "files.edit")
     source = Path(source_path)
     if not source.exists():
         raise ValueError("فایل پیدا نشد.")
@@ -211,12 +249,15 @@ def create_file(project_id, title, source_path, uploaded_by="", description=""):
         """, (project_id, title, str(dest), uploaded_by, description,
               datetime.now().isoformat()))
         conn.commit()
-        return cur.lastrowid
+        fid = cur.lastrowid
     finally:
         conn.close()
+    security.audit("create", "file", fid, f"بارگذاری فایل «{title}»")
+    return fid
 
 
 def list_files(uploaded_by=None):
+    security.require("files.view")
     conn = get_connection()
     cur = conn.cursor()
     query = """
@@ -237,6 +278,7 @@ def list_files(uploaded_by=None):
 
 
 def delete_file(fid):
+    security.require("files.delete")
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("SELECT filepath FROM files WHERE id = ?", (fid,))
@@ -249,10 +291,13 @@ def delete_file(fid):
     cur.execute("DELETE FROM files WHERE id = ?", (fid,))
     conn.commit()
     conn.close()
+    security.audit("delete", "file", fid, "حذف فایل")
 
 
 # ==================== پیام‌ها ====================
 def create_message(sender, receiver, subject, body):
+    security.require("messages.send")
+    _own_name(sender, "users.view")
     conn = get_connection()
     cur = conn.cursor()
     try:
@@ -283,6 +328,7 @@ def create_message(sender, receiver, subject, body):
 
 
 def list_messages(username, box="inbox"):
+    security.require("messages.view")
     conn = get_connection()
     cur = conn.cursor()
     if box == "inbox":
@@ -303,6 +349,7 @@ def list_messages(username, box="inbox"):
 
 
 def mark_message_read(mid):
+    security.require("messages.view")
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("UPDATE messages SET is_read = 1 WHERE id = ?", (mid,))
@@ -311,6 +358,7 @@ def mark_message_read(mid):
 
 
 def count_unread(username):
+    security.require("messages.view")
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("""
@@ -324,6 +372,7 @@ def count_unread(username):
 
 # ==================== تأییدها ====================
 def list_pending_for_approval():
+    security.require("approvals.view")
     conn = get_connection()
     cur = conn.cursor()
     items = []
@@ -397,9 +446,18 @@ def list_pending_for_approval():
     return items
 
 
+_APPROVAL_PERMISSIONS = {
+    "reports": "reports.approve",
+    "expenses": "finance.expense.edit",
+    "materials": "materials.approve",
+    "timesheets": "timesheets.approve",
+}
+
+
 def approve_item(table, item_id, approved_by):
-    if table not in ("reports", "expenses", "materials", "timesheets"):
+    if table not in _APPROVAL_PERMISSIONS:
         raise ValueError("نوع نامعتبر")
+    security.require_any(("approvals.manage", _APPROVAL_PERMISSIONS[table]))
     conn = get_connection()
     cur = conn.cursor()
     cur.execute(
@@ -407,6 +465,8 @@ def approve_item(table, item_id, approved_by):
         (approved_by, item_id))
     conn.commit()
     conn.close()
+    security.audit("approve", table, item_id,
+                   f"تأیید توسط {approved_by}")
 
     # ✅ اعلان به صاحب رکورد
     try:
@@ -416,8 +476,9 @@ def approve_item(table, item_id, approved_by):
 
 
 def reject_item(table, item_id, approved_by):
-    if table not in ("reports", "expenses", "materials", "timesheets"):
+    if table not in _APPROVAL_PERMISSIONS:
         raise ValueError("نوع نامعتبر")
+    security.require_any(("approvals.manage", _APPROVAL_PERMISSIONS[table]))
     conn = get_connection()
     cur = conn.cursor()
     cur.execute(
@@ -425,6 +486,8 @@ def reject_item(table, item_id, approved_by):
         (approved_by, item_id))
     conn.commit()
     conn.close()
+    security.audit("reject", table, item_id,
+                   f"رد توسط {approved_by}")
 
     # ✅ اعلان به صاحب رکورد
     try:

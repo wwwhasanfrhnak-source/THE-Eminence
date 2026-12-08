@@ -1,27 +1,29 @@
 """تب تقویم کارگاه — تقویم شمسی با رویدادها."""
 
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk
 from datetime import datetime, timedelta
 
 import jdatetime
 
 from electrocalc.core import calendar_logic as cal
+from electrocalc.ui.font_system import fa
+from electrocalc.ui.premium_components import PageHeader, SurfaceCard, family_of
 
 
 class CalendarTab(tk.Frame):
     def __init__(self, parent, app):
-        super().__init__(parent, bg="#f8fafc")
+        super().__init__(parent, bg=app.palette["bg"])
         self.app = app
+        self.palette = app.palette
         self.current_user = dict(app.current_user) if app.current_user else {}
 
-        # ماه و سال جاری
         today = cal.get_today_jalali()
         self.jy = today.year
         self.jm = today.month
 
         self.events = {}
-        self.day_buttons = {}  # {(jy,jm,jd): button}
+        self.day_buttons = {}
 
         self._build_ui()
         self._refresh()
@@ -30,102 +32,96 @@ class CalendarTab(tk.Frame):
     # UI
     # ====================================================
     def _build_ui(self):
-        # هدر
-        header = tk.Frame(self, bg="#7c3aed", height=60)
-        header.pack(fill="x")
-        header.pack_propagate(False)
+        p = self.palette
+        family = family_of(p)
 
-        tk.Label(
-            header, text="📅  تقویم کارگاه",
-            bg="#7c3aed", fg="white",
-            font=("Segoe UI", 16, "bold"),
-        ).pack(side="right", padx=20, pady=15)
+        header = PageHeader(
+            self, p,
+            title="تقویم کارگاه",
+            subtitle="رویدادها، فعالیت‌ها و مناسبت‌های ماه",
+            eyebrow="برنامه‌ریزی زمانی",
+        )
+        header.pack(fill="x", pady=(0, 12))
 
-        # نوار ناوبری ماه
-        nav = tk.Frame(self, bg="#f8fafc")
-        nav.pack(fill="x", padx=15, pady=10)
+        nav = tk.Frame(self, bg=p["bg"])
+        nav.pack(fill="x", pady=(0, 12))
 
         tk.Button(
-            nav, text="◀  ماه بعد", bg="#06b6d4", fg="white",
-            font=("Segoe UI", 10, "bold"), relief="flat",
+            nav, text="ماه بعد", bg="#06b6d4", fg="white",
+            font=fa(10, "semibold"), relief="flat",
             padx=15, pady=6, cursor="hand2",
             command=self._next_month,
         ).pack(side="left", padx=5)
 
         self.month_lbl = tk.Label(
-            nav, text="", bg="#f8fafc", fg="#7c3aed",
-            font=("Segoe UI", 15, "bold"))
+            nav, text="", bg=p["bg"], fg=p["accent"],
+            font=fa(15, "bold"))
         self.month_lbl.pack(side="left", padx=20)
 
         tk.Button(
-            nav, text="ماه قبل  ▶", bg="#06b6d4", fg="white",
-            font=("Segoe UI", 10, "bold"), relief="flat",
+            nav, text="ماه قبل", bg="#06b6d4", fg="white",
+            font=fa(10, "semibold"), relief="flat",
             padx=15, pady=6, cursor="hand2",
             command=self._prev_month,
         ).pack(side="left", padx=5)
 
         tk.Button(
-            nav, text="📅 امروز", bg="#10b981", fg="white",
-            font=("Segoe UI", 10, "bold"), relief="flat",
+            nav, text="📅  امروز", bg="#10b981", fg="white",
+            font=fa(10, "semibold"), relief="flat",
             padx=15, pady=6, cursor="hand2",
             command=self._goto_today,
         ).pack(side="left", padx=(20, 5))
 
-        # بدنه: تقویم + جزئیات
-        body = tk.Frame(self, bg="#f8fafc")
-        body.pack(fill="both", expand=True, padx=15, pady=10)
+        body = tk.Frame(self, bg=p["bg"])
+        body.pack(fill="both", expand=True)
 
-        # تقویم (راست)
-        cal_frame = tk.LabelFrame(
-            body, text=" 📅 تقویم ",
-            bg="#f8fafc", font=("Segoe UI", 11, "bold"),
-            fg="#7c3aed", padx=10, pady=10,
+        cal_card = SurfaceCard(
+            body, p, title="تقویم ماه",
+            subtitle="روزهای دارای رویداد با نشانگر مشخص شده‌اند",
         )
-        cal_frame.pack(side="right", fill="both", expand=True, padx=(0, 5))
+        cal_card.pack(side="right", fill="both", expand=True, padx=(0, 6))
 
-        # جدول روزهای هفته
-        self.weekdays_frame = tk.Frame(cal_frame, bg="#f8fafc")
+        detail_card = SurfaceCard(
+            body, p, title="رویدادهای روز",
+            subtitle="برای مشاهده‌ی جزئیات، یک روز را انتخاب کنید",
+        )
+        detail_card.pack(side="left", fill="both", expand=True, padx=(6, 0))
+
+        self.weekdays_frame = tk.Frame(cal_card.body, bg=p["card"])
         self.weekdays_frame.pack(fill="x")
-
-        # گرید روزها
-        self.grid_frame = tk.Frame(cal_frame, bg="#f8fafc")
+        self.grid_frame = tk.Frame(cal_card.body, bg=p["card"])
         self.grid_frame.pack(fill="both", expand=True, pady=5)
 
-        # پنل جزئیات (چپ)
-        detail_frame = tk.LabelFrame(
-            body, text=" 📋 رویدادهای روز ",
-            bg="#f8fafc", font=("Segoe UI", 11, "bold"),
-            fg="#7c3aed", padx=10, pady=10,
-        )
-        detail_frame.pack(side="left", fill="both", expand=True, padx=(5, 0))
-
         self.detail_date_lbl = tk.Label(
-            detail_frame, text="یه روز انتخاب کن",
-            bg="#f8fafc", fg="#7c3aed",
-            font=("Segoe UI", 12, "bold"))
+            detail_card.body, text="یه روز انتخاب کن",
+            bg=p["card"], fg=p["accent"],
+            font=fa(12, "semibold"))
         self.detail_date_lbl.pack(pady=5)
 
-        # لیست رویدادها
-        list_container = tk.Frame(detail_frame, bg="#f8fafc")
+        list_container = tk.Frame(detail_card.body, bg=p["card"])
         list_container.pack(fill="both", expand=True)
 
         self.detail_canvas = tk.Canvas(
-            list_container, bg="#f8fafc", highlightthickness=0)
+            list_container, bg=p["card"], highlightthickness=0)
         detail_sb = ttk.Scrollbar(list_container, orient="vertical",
-                                    command=self.detail_canvas.yview)
+                                 command=self.detail_canvas.yview)
         self.detail_canvas.configure(yscrollcommand=detail_sb.set)
 
         detail_sb.pack(side="left", fill="y")
         self.detail_canvas.pack(side="right", fill="both", expand=True)
 
-        self.detail_inner = tk.Frame(self.detail_canvas, bg="#f8fafc")
-        self.detail_canvas.create_window(
+        self.detail_inner = tk.Frame(self.detail_canvas, bg=p["card"])
+        self._detail_window = self.detail_canvas.create_window(
             (0, 0), window=self.detail_inner, anchor="nw")
 
         self.detail_inner.bind(
             "<Configure>",
             lambda e: self.detail_canvas.configure(
                 scrollregion=self.detail_canvas.bbox("all")))
+        self.detail_canvas.bind(
+            "<Configure>",
+            lambda e: self.detail_canvas.itemconfigure(
+                self._detail_window, width=e.width))
 
     # ====================================================
     # ناوبری ماه
@@ -159,27 +155,28 @@ class CalendarTab(tk.Frame):
         month_name = cal.get_month_name(self.jm)
         self.month_lbl.config(text=f"{month_name}  {self.jy}")
 
-        # رویدادهای ماه
         self.events = cal.get_month_events(self.jy, self.jm)
-
         self._build_weekdays()
         self._build_grid()
 
     def _build_weekdays(self):
+        p = self.palette
+        family = family_of(p)
         for w in self.weekdays_frame.winfo_children():
             w.destroy()
 
         names = cal.get_weekday_names()
         for i, name in enumerate(names):
-            color = "#ef4444" if i == 6 else "#7c3aed"  # جمعه قرمز
+            color = p["danger"] if i == 6 else p["accent"]
             tk.Label(
                 self.weekdays_frame, text=name,
-                bg="#f8fafc", fg=color,
-                font=("Segoe UI", 10, "bold"),
+                bg=p["card"], fg=color,
+                font=fa(10, "semibold"),
                 width=10,
             ).grid(row=0, column=i, padx=1, pady=5)
 
     def _build_grid(self):
+        p = self.palette
         for w in self.grid_frame.winfo_children():
             w.destroy()
         self.day_buttons = {}
@@ -187,7 +184,6 @@ class CalendarTab(tk.Frame):
         days, first_weekday = cal.get_month_days(self.jy, self.jm)
         today = cal.get_today_jalali()
 
-        # ۶ سطر × ۷ ستون
         for i in range(6):
             self.grid_frame.rowconfigure(i, weight=1)
         for j in range(7):
@@ -196,23 +192,20 @@ class CalendarTab(tk.Frame):
         row = 0
         col = first_weekday
 
-        # خونه‌های خالی اول
         for _ in range(first_weekday):
-            tk.Label(self.grid_frame, text="", bg="#f8fafc").grid(
+            tk.Label(self.grid_frame, text="", bg=p["card"]).grid(
                 row=0, column=_, padx=1, pady=1, sticky="nsew")
 
         for day in range(1, days + 1):
-            # تبدیل به میلادی برای چک رویداد
             j_date = jdatetime.date(self.jy, self.jm, day)
             g_date = j_date.togregorian().strftime("%Y-%m-%d")
 
             has_events = g_date in self.events
             is_today = (day == today.day
-                         and self.jm == today.month
-                         and self.jy == today.year)
+                        and self.jm == today.month
+                        and self.jy == today.year)
             is_friday = (col == 6)
 
-            # رنگ
             if is_today:
                 bg_color = "#7c3aed"
                 fg_color = "white"
@@ -223,7 +216,6 @@ class CalendarTab(tk.Frame):
                 bg_color = "white"
                 fg_color = "#ef4444" if is_friday else "#1f2937"
 
-            # متن دکمه
             text = str(day)
             if has_events:
                 event_count = len(self.events[g_date])
@@ -232,7 +224,7 @@ class CalendarTab(tk.Frame):
             btn = tk.Button(
                 self.grid_frame, text=text,
                 bg=bg_color, fg=fg_color,
-                font=("Segoe UI", 10, "bold" if is_today else "normal"),
+                font=fa(10, "semibold" if is_today else "regular"),
                 relief="solid", bd=1, cursor="hand2",
                 command=lambda d=day, g=g_date: self._select_day(d, g),
             )
@@ -248,64 +240,59 @@ class CalendarTab(tk.Frame):
     # انتخاب روز
     # ====================================================
     def _select_day(self, day, g_date):
-        # نمایش جزئیات
+        p = self.palette
+        family = family_of(p)
         j_date = jdatetime.date(self.jy, self.jm, day)
         weekday_names = cal.get_weekday_names()
         weekday = weekday_names[j_date.weekday()]
         self.detail_date_lbl.config(
             text=f"{weekday}  {day}  {cal.get_month_name(self.jm)}  {self.jy}")
 
-        # پاک کردن قبلی
         for w in self.detail_inner.winfo_children():
             w.destroy()
 
-        # رویدادهای این روز
         events = cal.get_day_events(g_date)
 
         if not events:
             tk.Label(
-                self.detail_inner, text="🎉 هیچ رویدادی نیست",
-                bg="#f8fafc", fg="#6b7280",
-                font=("Segoe UI", 11), pady=20,
+                self.detail_inner, text="هیچ رویدادی برای این روز ثبت نشده است",
+                bg=p["card"], fg=p["muted"],
+                font=fa(10, "regular"), pady=20,
             ).pack()
             return
 
         for ev in events:
-            card = tk.Frame(self.detail_inner, bg="white",
-                             relief="solid", bd=1)
-            card.pack(fill="x", pady=3, padx=3)
+            card = tk.Frame(self.detail_inner, bg=p["card"],
+                            highlightthickness=1,
+                            highlightbackground=p["border"])
+            card.pack(fill="x", pady=4, padx=2)
 
-            # نوار رنگی
-            color_bar = tk.Frame(card, bg=ev["color"], width=5)
+            color_bar = tk.Frame(card, bg=ev["color"], width=4)
             color_bar.pack(side="right", fill="y")
 
-            content = tk.Frame(card, bg="white")
+            content = tk.Frame(card, bg=p["card"])
             content.pack(side="right", fill="both", expand=True,
-                          padx=8, pady=6)
+                         padx=10, pady=7)
 
-            # نوع
             tk.Label(content, text=ev["type"],
-                     bg="white", fg=ev["color"],
-                     font=("Segoe UI", 9, "bold"),
+                     bg=p["card"], fg=ev["color"],
+                     font=fa(9, "semibold"),
                      anchor="e").pack(anchor="e")
 
-            # عنوان
             tk.Label(content, text=ev["title"],
-                     bg="white", fg="#1f2937",
-                     font=("Segoe UI", 11, "bold"),
+                     bg=p["card"], fg=p["text"],
+                     font=fa(11, "semibold"),
                      anchor="e").pack(anchor="e")
 
-            # توضیحات
             if ev.get("desc"):
                 tk.Label(content, text=ev["desc"],
-                         bg="white", fg="#6b7280",
-                         font=("Segoe UI", 9),
+                         bg=p["card"], fg=p["muted"],
+                         font=fa(9, "regular"),
                          anchor="e", wraplength=280,
                          justify="right").pack(anchor="e")
 
-            # اضافه
             if ev.get("extra"):
                 tk.Label(content, text=ev["extra"],
-                         bg="white", fg="#6b7280",
-                         font=("Segoe UI", 9, "italic"),
+                         bg=p["card"], fg=p["muted"],
+                         font=fa(9, "regular"),
                          anchor="e").pack(anchor="e")

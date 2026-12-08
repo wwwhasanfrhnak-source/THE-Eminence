@@ -1,18 +1,29 @@
 """پنجره جستجوی سراسری — Ctrl+K."""
 
-import os
 import tkinter as tk
 from tkinter import ttk
 from tkinter import StringVar
-from PIL import Image, ImageTk, ImageSequence
+from pathlib import Path
+from PIL import Image, ImageSequence
 
 from electrocalc.core import search as search_module
+from electrocalc.ui.font_system import fa
+from electrocalc.ui.design_system import (
+    ACTION_ICONS, cancel_all_after, fit_dialog, install_safe_after, load_icon,
+)
+from electrocalc.utils.paths import get_asset_path
+from electrocalc.ui.premium_components import harmonize_dialog
+from electrocalc.ui.zoom import photo_image
 
 
 class SearchDialog:
     """پنجره جستجو با نتایج زنده."""
 
+    HINT_GIF = "Searching_20261113211851.gif"
+    HINT_FRAME_DELAY = 80
+
     def __init__(self, parent, palette, app):
+        install_safe_after()
         self.parent = parent
         self.palette = palette
         self.app = app
@@ -21,6 +32,7 @@ class SearchDialog:
         self._icon_frames = []
         self._icon_index = 0
         self._anim_job = None
+        self._hint_icon = None
 
     def show(self):
         if self.win and self.win.winfo_exists():
@@ -35,20 +47,16 @@ class SearchDialog:
         self.win.transient(self.parent)
         self.win.grab_set()
 
-        w, h = 700, 600
-        self.win.update_idletasks()
-        px = self.parent.winfo_rootx() + self.parent.winfo_width() // 2 - w // 2
-        py = self.parent.winfo_rooty() + self.parent.winfo_height() // 2 - h // 2
-        self.win.geometry(f"{w}x{h}+{px}+{py}")
+        fit_dialog(self.win, 700, 600, self.parent)
 
         # ===== هدر =====
         tk.Label(self.win, text="🔎  جستجوی سراسری",
-                 font=("Segoe UI", 16, "bold"),
+                 font=fa(16, "bold"),
                  bg=p["bg"], fg=p["h_start"]).pack(pady=(20, 5))
 
         tk.Label(self.win,
                  text="در پروژه‌ها، کاربران، گزارش‌ها، هزینه‌ها، پیام‌ها و همه جا",
-                 font=("Segoe UI", 9),
+                 font=fa(9, "regular"),
                  bg=p["bg"], fg=p["muted"]).pack(pady=(0, 15))
 
         # ===== کادر جستجو =====
@@ -60,7 +68,7 @@ class SearchDialog:
 
         self.query_var = StringVar()
         self.entry = tk.Entry(entry_frame, textvariable=self.query_var,
-                                font=("Segoe UI", 13),
+                                font=fa(13, "regular"),
                                 bg=p["card"], fg=p["text"],
                                 insertbackground=p["text"],
                                 relief="flat", bd=0)
@@ -106,66 +114,105 @@ class SearchDialog:
         # ===== راهنما پایین =====
         tk.Label(self.win,
                  text="💡 حداقل ۲ کاراکتر بنویس  |  Enter روی نتیجه = رفتن به تب  |  Esc = بستن",
-                 font=("Segoe UI", 8),
+                 font=fa(8, "regular"),
                  bg=p["bg"], fg=p["muted"]).pack(pady=(0, 10))
 
-        self.win.bind("<Escape>", lambda e: self.win.destroy())
+        self.win.bind("<Escape>", lambda e: self._on_close())
         self.win.protocol("WM_DELETE_WINDOW", self._on_close)
+        harmonize_dialog(self.win, self.palette)
 
         # نمایش اولیه
         self._show_hint()
 
     def _on_close(self):
-        if self._anim_job:
+        if self.win is None:
+            return
+        win = self.win
+        self._stop_hint_anim()
+        self._job = None
+        try:
+            cancel_all_after(win)
+        except Exception:
+            pass
+        self.win = None
+        try:
+            if win.winfo_exists():
+                win.grab_release()
+                win.destroy()
+        except tk.TclError:
+            pass
+
+    def _load_hint_frames(self):
+        """فریم‌های آیکون راهنما را یک‌بار می‌خواند (GIF سنگین است)."""
+        if self._icon_frames:
+            return
+        gif_path = Path(get_asset_path(self.HINT_GIF))
+        if not gif_path.exists():
+            return
+        try:
+            with Image.open(gif_path) as img:
+                for frame in ImageSequence.Iterator(img):
+                    frame_img = frame.convert("RGBA").resize(
+                        (48, 48), Image.LANCZOS)
+                    self._icon_frames.append(photo_image(frame_img))
+        except Exception:
+            self._icon_frames = []
+
+    def _stop_hint_anim(self):
+        if self._anim_job is not None:
             try:
-                self.win.after_cancel(self._anim_job)
+                if self.win is not None and self.win.winfo_exists():
+                    self.win.after_cancel(self._anim_job)
             except Exception:
                 pass
-        self.win.destroy()
+            self._anim_job = None
+        self._hint_icon = None
 
     def _show_hint(self):
         p = self.palette
+        self._stop_hint_anim()
         for w in self.results_inner.winfo_children():
             w.destroy()
-        
+
         hint_frame = tk.Frame(self.results_inner, bg=p["bg"])
         hint_frame.pack(pady=40)
 
-        # ۱. لود کردن عکس متحرک بزرگ‌تر (48x48)
-        try:
-            base_dir = os.getcwd()
-            icon_path = os.path.join(base_dir, "assets", "Searching_20261113211851.gif")
-            img = Image.open(icon_path)
-            self._icon_frames = []
-            for frame in ImageSequence.Iterator(img):
-                frame_img = frame.convert("RGBA").resize((48, 48), Image.LANCZOS) # سایز بزرگتر
-                self._icon_frames.append(ImageTk.PhotoImage(frame_img))
-            
-            if self._icon_frames:
-                self.hint_icon = tk.Label(hint_frame, bg=p["bg"])
-                self.hint_icon.pack(side="right", padx=(10, 0))
-                self._icon_index = 0
-                self._animate_hint()
-        except Exception as e:
-            print(f"Hint Icon Error: {e}")
+        self._load_hint_frames()
+        if self._icon_frames:
+            self._hint_icon = tk.Label(hint_frame, bg=p["bg"])
+            self._hint_icon.pack(side="right", padx=(10, 0))
+            self._icon_index = 0
+            self._animate_hint()
 
-        # ۲. متن راهنما
         tk.Label(hint_frame,
                  text="شروع به تایپ کن...",
-                 font=("Segoe UI", 12),
+                 font=fa(12, "regular"),
                  bg=p["bg"], fg=p["muted"]).pack(side="right")
 
     def _animate_hint(self):
-        if not self._icon_frames or not hasattr(self, 'hint_icon'):
+        icon = self._hint_icon
+        if (
+            not self._icon_frames
+            or icon is None
+            or self.win is None
+            or not self.win.winfo_exists()
+        ):
+            self._anim_job = None
             return
         try:
-            self.hint_icon.configure(image=self._icon_frames[self._icon_index])
+            if not icon.winfo_exists():
+                self._anim_job = None
+                return
+            icon.configure(image=self._icon_frames[self._icon_index])
             self._icon_index = (self._icon_index + 1) % len(self._icon_frames)
-            self._anim_job = self.hint_icon.after(80, self._animate_hint)
-        except Exception:
-            pass
+            self._anim_job = self.win.after(
+                self.HINT_FRAME_DELAY, self._animate_hint)
+        except tk.TclError:
+            self._anim_job = None
 
     def _schedule_search(self):
+        if self.win is None or not self.win.winfo_exists():
+            return
         if self._job:
             try:
                 self.win.after_cancel(self._job)
@@ -178,12 +225,7 @@ class SearchDialog:
         query = self.query_var.get().strip()
         p = self.palette
 
-        if self._anim_job:
-            try:
-                self.win.after_cancel(self._anim_job)
-                self._anim_job = None
-            except Exception:
-                pass
+        self._stop_hint_anim()
 
         for w in self.results_inner.winfo_children():
             w.destroy()
@@ -197,23 +239,29 @@ class SearchDialog:
         except Exception as e:
             tk.Label(self.results_inner,
                      text=f"خطا: {e}",
-                     font=("Segoe UI", 10),
+                     font=fa(10, "regular"),
                      bg=p["bg"], fg=p["danger"],
                      pady=20).pack()
             return
 
         if not results:
-            tk.Label(self.results_inner,
-                     text=f"😕  نتیجه‌ای برای «{query}» پیدا نشد",
-                     font=("Segoe UI", 11),
-                     bg=p["bg"], fg=p["muted"],
-                     pady=40).pack()
+            empty = tk.Frame(self.results_inner, bg=p["bg"])
+            empty.pack(pady=35)
+            image = load_icon(ACTION_ICONS["not_found"], (96, 96))
+            if image is not None:
+                icon_label = tk.Label(empty, image=image, bg=p["bg"])
+                icon_label.image = image
+                icon_label.pack()
+            tk.Label(empty,
+                     text=f"نتیجه‌ای برای «{query}» پیدا نشد",
+                     font=fa(11, "regular"),
+                     bg=p["bg"], fg=p["muted"]).pack(pady=(10, 0))
             return
 
         total = sum(len(v) for v in results.values())
         tk.Label(self.results_inner,
                  text=f"✅  {total} نتیجه در {len(results)} دسته",
-                 font=("Segoe UI", 10, "bold"),
+                 font=fa(10, "semibold"),
                  bg=p["bg"], fg=p["success"],
                  anchor="e").pack(anchor="e", pady=(0, 10), padx=5)
 
@@ -224,7 +272,7 @@ class SearchDialog:
         cat_frame = tk.Frame(self.results_inner, bg=p["bg"])
         cat_frame.pack(fill="x", pady=(10, 4))
         tk.Label(cat_frame, text=f"{category}  ({len(items)})",
-                 font=("Segoe UI", 11, "bold"),
+                 font=fa(11, "semibold"),
                  bg=p["bg"], fg=p["accent"],
                  anchor="e").pack(anchor="e", padx=5)
         tk.Frame(self.results_inner, bg=p["border"], height=1).pack(
@@ -241,12 +289,12 @@ class SearchDialog:
         body = tk.Frame(row, bg=p["card"])
         body.pack(fill="both", expand=True, padx=12, pady=8)
         tk.Label(body, text=item["title"],
-                 font=("Segoe UI", 10, "bold"),
+                 font=fa(10, "semibold"),
                  bg=p["card"], fg=p["text"],
                  anchor="e").pack(anchor="e", fill="x")
         if item["subtitle"]:
             tk.Label(body, text=item["subtitle"],
-                     font=("Segoe UI", 8),
+                     font=fa(8, "regular"),
                      bg=p["card"], fg=p["muted"],
                      anchor="e").pack(anchor="e", fill="x")
 
@@ -284,5 +332,4 @@ class SearchDialog:
         tab_name = tab_map.get(category)
         if tab_name:
             self.app._goto_tab_by_name(tab_name)
-        if self.win:
-            self.win.destroy()
+        self._on_close()

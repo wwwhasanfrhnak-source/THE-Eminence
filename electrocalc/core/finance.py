@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta
 
+from electrocalc.auth import security
 from electrocalc.data.database import get_connection
 
 
@@ -70,7 +71,7 @@ def _project_expenses(cur, project_id, start=None, end=None):
     total += cur.fetchone()["s"] or 0
 
     # ۲) خروجی انبار
-    where = ["project_id = ?", "type = 'خروج'"]
+    where = ["project_id = ?", "type IN ('out', 'خروج')"]
     params = [project_id]
     if start and end:
         where.append("trans_date BETWEEN ? AND ?")
@@ -92,6 +93,8 @@ def _project_expenses(cur, project_id, start=None, end=None):
 # ========================================================
 def get_kpi(period="all", start_date=None, end_date=None):
     """۴ کارت KPI: درآمد، هزینه، سود، حاشیه سود."""
+    security.require_any(("finance.view", "finance.reports_view",
+                          "finance.export"))
     s, e = _date_range(period, start_date, end_date)
 
     conn = get_connection()
@@ -129,7 +132,7 @@ def get_kpi(period="all", start_date=None, end_date=None):
         exp1 = cur.fetchone()["s"] or 0
 
         # هزینه کل — انبار
-        where = ["type = 'خروج'"]
+        where = ["type IN ('out', 'خروج')"]
         params = []
         if s and e:
             where.append("trans_date BETWEEN ? AND ?")
@@ -162,6 +165,8 @@ def get_kpi(period="all", start_date=None, end_date=None):
 # ========================================================
 def get_projects_finance(period="all", start_date=None, end_date=None):
     """لیست پروژه‌ها با درآمد، هزینه، سود."""
+    security.require_any(("finance.view", "finance.reports_view",
+                          "finance.export"))
     s, e = _date_range(period, start_date, end_date)
 
     conn = get_connection()
@@ -215,6 +220,7 @@ def _fa(text):
 def build_finance_pdf(path=None, period="all",
                        start_date=None, end_date=None):
     """PDF گزارش مالی پروژه‌ها."""
+    security.require("finance.export")
     from electrocalc.core import report_builder as rb
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4, landscape
@@ -399,6 +405,7 @@ def build_finance_pdf(path=None, period="all",
 def build_finance_excel(path=None, period="all",
                           start_date=None, end_date=None):
     """Excel گزارش مالی."""
+    security.require("finance.export")
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment
     from electrocalc.core import report_builder as rb

@@ -4,55 +4,69 @@ import tkinter as tk
 from tkinter import ttk, messagebox, StringVar
 from datetime import datetime
 
+from electrocalc.ui.font_system import fa
 from electrocalc.config import constants as C
+from electrocalc.config.themes import readable_text
 from electrocalc.core import material_requests as mr_module
 from electrocalc.core import projects as proj
+from electrocalc.ui.design_system import fit_dialog, icon_button, pill_button
+from electrocalc.ui.premium_components import (
+    PageHeader, harmonize_dialog, money_text,
+)
 from electrocalc.ui.scrollable_frame import ScrollableFrame
 
 
 class RequestsTab(ScrollableFrame):
     def __init__(self, parent, app):
-        super().__init__(parent, padding=20)
+        super().__init__(parent, padding=18)
         self.app = app
+        self.palette = app.palette
         self.build_ui()
         self.refresh()
 
-    def _is_admin(self):
-        return (self.app.current_user
-                and self.app.current_user["role"] == "admin")
+    def _can(self, permission):
+        user = getattr(self.app, "current_user", None)
+        if not user:
+            return False
+        from electrocalc.auth import permissions as perms_module
+        return perms_module.has_permission(user, permission)
+
+    def _can_see_all(self):
+        return self._can("requests.approve")
 
     def build_ui(self):
         p = self.inner
+        palette = self.palette
 
-        ttk.Label(p, text="📋  درخواست مصالح",
-                  font=C.FONT_TITLE,
-                  foreground=C.COLOR_HEADER_BG).pack(anchor="w", pady=(0, 6))
-        ttk.Label(p,
-                  text="مهندس نیاز پروژه رو ثبت می‌کنه → مدیر تأیید می‌کنه → برای مشتری می‌ره",
-                  font=C.FONT_BODY,
-                  foreground=C.COLOR_MUTED).pack(anchor="w", pady=(0, 15))
+        header = PageHeader(
+            p, palette,
+            title="درخواست مصالح",
+            subtitle="ثبت نیاز پروژه، تأیید مدیر و ارسال برای مشتری",
+            eyebrow="چرخه‌ی تأمین",
+        )
+        header.pack(fill="x", pady=(0, 14))
 
         # دکمه‌ها
-        bar = ttk.Frame(p)
-        bar.pack(fill="x", pady=(0, 12))
+        bar = tk.Frame(header.actions, bg=palette["bg"])
+        bar.pack(fill="x", pady=(4, 0))
 
-        ttk.Button(bar, text="+ درخواست جدید",
-                   command=self._new).pack(side="left")
-        ttk.Button(bar, text="👁 مشاهده",
-                   command=self._view).pack(side="left", padx=8)
+        if self._can("requests.create"):
+            icon_button(bar, "add", self._new).pack(side="left")
+        if self._can("requests.view"):
+            icon_button(bar, "view", self._view).pack(side="left", padx=8)
 
-        if self._is_admin():
-            ttk.Button(bar, text="✅ تأیید",
-                       command=lambda: self._set_status("approved")).pack(side="left")
-            ttk.Button(bar, text="📤 ارسال به مشتری",
-                       command=lambda: self._set_status("sent")).pack(side="left", padx=8)
-            ttk.Button(bar, text="❌ رد",
-                       command=lambda: self._set_status("rejected")).pack(side="left")
-            ttk.Button(bar, text="🗑 حذف",
-                       command=self._delete).pack(side="left", padx=8)
+        if self._can("requests.approve"):
+            icon_button(bar, "approve",
+                        lambda: self._set_status("approved")).pack(side="left")
+            icon_button(bar, "upload",
+                        lambda: self._set_status("sent")).pack(
+                side="left", padx=8)
+            icon_button(bar, "reject",
+                        lambda: self._set_status("rejected")).pack(side="left")
+        if self._can("requests.delete"):
+            icon_button(bar, "delete", self._delete).pack(side="left", padx=8)
 
-        ttk.Button(bar, text="🔄 بروزرسانی",
-                   command=self.refresh).pack(side="left")
+        icon_button(bar, "refresh", self.refresh).pack(side="left")
 
         # فیلتر
         f = ttk.Frame(p)
@@ -113,7 +127,7 @@ class RequestsTab(ScrollableFrame):
 
         # فیلتر کاربر
         requester = None
-        if not self._is_admin() and self.app.current_user:
+        if not self._can_see_all() and self.app.current_user:
             requester = self.app.current_user["username"]
 
         rows = mr_module.list_requests(requester=requester,
@@ -127,7 +141,7 @@ class RequestsTab(ScrollableFrame):
                               values=(r["id"], r["title"],
                                        r["project_name"] or "-",
                                        r["requester"],
-                                       f"{r['total_estimate']:,.0f}",
+                                       money_text(r['total_estimate']),
                                        r["customer_name"] or "-",
                                        status_fa))
 
@@ -142,13 +156,17 @@ class RequestsTab(ScrollableFrame):
             elif status == "رد شده":
                 self.tree.item(iid, tags=("rejected",))
 
-        self.tree.tag_configure("sent", foreground="#10b981")
-        self.tree.tag_configure("approved", foreground="#0284c7")
-        self.tree.tag_configure("rejected", foreground=C.COLOR_MUTED)
+        palette = getattr(self, "palette", {})
+        self.tree.tag_configure("sent",
+                                foreground=palette.get("success", C.COLOR_SUCCESS))
+        self.tree.tag_configure("approved",
+                                foreground=palette.get("info", C.COLOR_HEADER_BG))
+        self.tree.tag_configure("rejected",
+                                foreground=palette.get("muted", C.COLOR_MUTED))
 
         self.summary_var.set(
             f"📊  مجموع: {len(rows)} درخواست   |   "
-            f"جمع تخمینی: {total_amount:,.0f} تومان")
+            f"جمع تخمینی: {money_text(total_amount)}")
 
     def _selected_id(self):
         s = self.tree.selection()
@@ -158,6 +176,9 @@ class RequestsTab(ScrollableFrame):
         return int(s[0])
 
     def _new(self):
+        if not self._can("requests.create"):
+            messagebox.showerror("دسترسی", "مجوز ثبت درخواست را ندارید.")
+            return
         if not proj.list_projects():
             messagebox.showwarning("هشدار",
                                     "اول باید حداقل یک پروژه بسازید.")
@@ -168,13 +189,19 @@ class RequestsTab(ScrollableFrame):
                                   if self.app.current_user else ""))
 
     def _view(self):
+        if not self._can("requests.view"):
+            messagebox.showerror("دسترسی", "مجوز مشاهده درخواست‌ها را ندارید.")
+            return
         rid = self._selected_id()
         if not rid:
             return
-        ViewDialog(self.winfo_toplevel(), rid, self._is_admin(),
+        ViewDialog(self.winfo_toplevel(), rid, self._can_see_all(),
                     on_done=self.refresh)
 
     def _set_status(self, status):
+        if not self._can("requests.approve"):
+            messagebox.showerror("دسترسی", "مجوز تغییر وضعیت درخواست را ندارید.")
+            return
         rid = self._selected_id()
         if not rid:
             return
@@ -194,6 +221,9 @@ class RequestsTab(ScrollableFrame):
             messagebox.showerror("خطا", str(e))
 
     def _delete(self):
+        if not self._can("requests.delete"):
+            messagebox.showerror("دسترسی", "مجوز حذف درخواست را ندارید.")
+            return
         rid = self._selected_id()
         if not rid:
             return
@@ -212,12 +242,13 @@ class RequestDialog:
 
         self.win = tk.Toplevel(parent)
         self.win.title("درخواست مصالح جدید")
-        self.win.geometry("620x700")
+        fit_dialog(self.win, 620, 700, parent)
         self.win.configure(bg=C.COLOR_BG)
         self.win.transient(parent)
         self.win.grab_set()
 
         self._build_ui()
+        harmonize_dialog(self.win)
 
     def _build_ui(self):
         tk.Label(self.win, text="📋  درخواست مصالح جدید",
@@ -293,10 +324,9 @@ class RequestDialog:
         # دکمه‌ها
         btns = tk.Frame(self.win, bg=C.COLOR_BG)
         btns.pack(pady=20)
-        ttk.Button(btns, text="💾 ثبت درخواست",
-                   command=self._save).pack(side="left", padx=5,
-                                             ipadx=20, ipady=4)
-        ttk.Button(btns, text="انصراف",
+        pill_button(btns, "ذخیره", command=self._save).pack(side="left", padx=5,
+                                                    ipadx=20, ipady=4)
+        pill_button(btns, "انصراف",
                    command=self.win.destroy).pack(side="left", padx=5,
                                                     ipadx=20, ipady=4)
 
@@ -348,12 +378,13 @@ class ViewDialog:
 
         self.win = tk.Toplevel(parent)
         self.win.title(f"درخواست: {r['title']}")
-        self.win.geometry("640x700")
+        fit_dialog(self.win, 640, 700, parent)
         self.win.configure(bg=C.COLOR_BG)
         self.win.transient(parent)
         self.win.grab_set()
 
         self._build_ui(r)
+        harmonize_dialog(self.win)
 
     def _build_ui(self, r):
         p = self.win
@@ -364,14 +395,15 @@ class ViewDialog:
         header.pack_propagate(False)
 
         tk.Label(header, text=f"📋  {r['title']}",
-                 font=("Segoe UI", 15, "bold"),
+                 font=fa(15, "bold"),
                  bg=C.COLOR_HEADER_BG, fg="white",
                  anchor="e").pack(side="right", padx=20, pady=20)
 
         status_fa = mr_module.STATUS_FA.get(r["status"], r["status"])
         tk.Label(header, text=status_fa,
-                 font=("Segoe UI", 10),
-                 bg=C.COLOR_HEADER_BG, fg="#ffdd00",
+                 font=fa(10, "regular"),
+                 bg=C.COLOR_HEADER_BG,
+                 fg=readable_text(C.COLOR_HEADER_BG),
                  anchor="w").pack(side="left", padx=20)
 
         # اطلاعات
@@ -381,7 +413,7 @@ class ViewDialog:
         def add_row(label, value):
             row = tk.Frame(info_frame, bg=C.COLOR_BG)
             row.pack(fill="x", pady=3)
-            tk.Label(row, text=label, font=("Segoe UI", 10, "bold"),
+            tk.Label(row, text=label, font=fa(10, "semibold"),
                      bg=C.COLOR_BG, fg=C.COLOR_TEXT,
                      anchor="e", width=15).pack(side="right")
             tk.Label(row, text=value or "-", font=C.FONT_BODY,
@@ -392,12 +424,12 @@ class ViewDialog:
         add_row("درخواست‌کننده:", r["requester"])
         add_row("مشتری:", r["customer_name"])
         add_row("جمع تخمینی:",
-                f"{r['total_estimate']:,.0f} تومان")
+                money_text(r['total_estimate']))
         add_row("تاریخ ثبت:", (r["created_at"] or "")[:19].replace("T", " "))
 
         if r["description"]:
             tk.Label(p, text="📄 توضیحات:",
-                     font=("Segoe UI", 10, "bold"),
+                     font=fa(10, "semibold"),
                      bg=C.COLOR_BG, fg=C.COLOR_TEXT,
                      anchor="e").pack(anchor="e", padx=30, pady=(10, 0))
             tk.Label(p, text=r["description"],
@@ -408,7 +440,7 @@ class ViewDialog:
 
         # لیست اقلام
         tk.Label(p, text="📝 لیست اقلام درخواستی:",
-                 font=("Segoe UI", 12, "bold"),
+                 font=fa(12, "bold"),
                  bg=C.COLOR_BG, fg=C.COLOR_HEADER_BG,
                  anchor="e").pack(anchor="e", padx=30, pady=(10, 5))
 
@@ -417,8 +449,9 @@ class ViewDialog:
                                 highlightthickness=1)
         items_frame.pack(fill="both", expand=True, padx=30, pady=(0, 15))
 
-        items_txt = tk.Text(items_frame, font=("Segoe UI", 11),
+        items_txt = tk.Text(items_frame, font=fa(11, "regular"),
                              bg=C.COLOR_TAB_BG, fg=C.COLOR_TEXT,
+                             height=8,
                              relief="flat", padx=15, pady=15,
                              wrap="word")
         items_txt.pack(fill="both", expand=True)
@@ -428,7 +461,7 @@ class ViewDialog:
         # یادداشت مدیر
         if r["admin_note"]:
             tk.Label(p, text="💬 یادداشت مدیر:",
-                     font=("Segoe UI", 10, "bold"),
+                     font=fa(10, "semibold"),
                      bg=C.COLOR_BG, fg=C.COLOR_TEXT,
                      anchor="e").pack(anchor="e", padx=30, pady=(5, 0))
             tk.Label(p, text=r["admin_note"],
@@ -454,14 +487,14 @@ class ViewDialog:
         btns.pack(fill="x", pady=15, padx=30)
 
         if self.is_admin:
-            ttk.Button(btns, text="✅ تأیید",
-                       command=lambda: self._change("approved")).pack(
+            icon_button(btns, "approve",
+                        lambda: self._change("approved")).pack(
                 side="right", padx=3, ipadx=15)
-            ttk.Button(btns, text="📤 ارسال به مشتری",
-                       command=lambda: self._change("sent")).pack(
-                side="right", padx=3, ipadx=15)
-            ttk.Button(btns, text="❌ رد",
-                       command=lambda: self._change("rejected")).pack(
+            icon_button(btns, "upload",
+                        lambda: self._change("sent")).pack(
+                side="right", padx=3)
+            icon_button(btns, "reject",
+                        lambda: self._change("rejected")).pack(
                 side="right", padx=3, ipadx=15)
 
         ttk.Button(btns, text="بستن",
