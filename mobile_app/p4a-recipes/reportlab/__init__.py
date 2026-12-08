@@ -20,6 +20,7 @@ class ReportLabRecipe(PythonRecipe):
         "5cbbb34ac3546039d0086deb2938cdec06b12da3cdb836e813258eb33cd28487"
     )
     site_packages_name = "reportlab"
+    depends = ["setuptools"]
     call_hostpython_via_targetpython = False
 
 
