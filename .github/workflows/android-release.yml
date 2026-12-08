@@ -159,22 +159,25 @@ jobs:
             echo "P4A_RELEASE_KEYALIAS_PASSWD=${PASS}"
           } >> "$GITHUB_ENV"
 
+      - name: Stage Android source (mobile_app + electrocalc)
+        run: python mobile_app/ci/stage_android_tree.py
+
       - name: Cache Buildozer toolchain
         uses: actions/cache@v4
         with:
           path: |
             ~/.buildozer
-            mobile_app/.buildozer
+            mobile_app/android_stage/.buildozer
           key: buildozer-release-${{ runner.os }}-p4a-v2024.01.21-v2-${{ hashFiles('mobile_app/buildozer.spec') }}
           restore-keys: |
             buildozer-release-${{ runner.os }}-p4a-v2024.01.21-v2-
             buildozer-${{ runner.os }}-p4a-v2024.01.21-v2-
 
       - name: Reset cached Android build tree
-        run: rm -rf mobile_app/.buildozer
+        run: rm -rf mobile_app/android_stage/.buildozer
 
       - name: Build release APK
-        working-directory: mobile_app
+        working-directory: mobile_app/android_stage
         env:
           BUILDOZER_WARN_ON_ROOT: "0"
         run: |
@@ -184,10 +187,10 @@ jobs:
       - name: Locate and rename release APK
         run: |
           set -euo pipefail
-          APK=$(find mobile_app/bin -maxdepth 1 -name '*-release.apk' -type f | head -n 1)
+          APK=$(find mobile_app/android_stage/bin -maxdepth 1 -name '*-release.apk' -type f | head -n 1)
           if [ -z "${APK}" ]; then
             echo "signed release APK not found"
-            ls -lh mobile_app/bin || true
+            ls -lh mobile_app/android_stage/bin || true
             exit 1
           fi
           cp "${APK}" artifact/ElectroCalc-v1.0.0-release.apk

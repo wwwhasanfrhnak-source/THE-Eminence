@@ -2,7 +2,7 @@
 
 Buildozer requires ``main.py`` at the root of ``source.dir``.  The mobile app
 also needs the shared ``electrocalc`` package (the payroll engine and database
-helpers) next to it.  Copying both into ``mobile_app/.android_stage`` keeps the
+helpers) next to it.  Copying both into ``mobile_app/android_stage`` keeps the
 desktop repository out of the APK and avoids packaging the real databases,
 backups, tests, and build caches.
 
@@ -22,9 +22,10 @@ from pathlib import Path
 
 MOBILE_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = MOBILE_ROOT.parent
-STAGE = MOBILE_ROOT / ".android_stage"
+STAGE = MOBILE_ROOT / "android_stage"
 
 APP_IGNORE = shutil.ignore_patterns(
+    "android_stage",
     ".android_stage",
     ".buildozer",
     "bin",
