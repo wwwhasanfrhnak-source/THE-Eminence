@@ -85,7 +85,50 @@ def _project_expenses(cur, project_id, start=None, end=None):
     """, params)
     total += cur.fetchone()["s"] or 0
 
+    # ۳) هزینه حقوق و دستمزد پروژه (فیش‌های دوره‌های تأیید/پرداخت‌شده)
+    where = [
+        "r.project_id = ?",
+        "r.status IN ('approved', 'paid')",
+    ]
+    params = [project_id]
+    if start and end:
+        # دوره‌هایی که بازه آن‌ها با بازه مالی تداخل دارند؛ دوره بدون تاریخ همیشه لحاظ می‌شود
+        where.append(
+            "(r.start_date IS NULL OR r.start_date <= ? OR r.start_date = '') "
+            "AND (r.end_date IS NULL OR r.end_date >= ? OR r.end_date = '')"
+        )
+        params.extend([end.strftime("%Y-%m-%d"), start.strftime("%Y-%m-%d")])
+    cur.execute(f"""
+        SELECT COALESCE(SUM(s.gross_salary), 0) AS s
+        FROM payroll_slips s
+        JOIN payroll_runs r ON r.id = s.payroll_run_id
+        WHERE {" AND ".join(where)}
+    """, params)
+    total += cur.fetchone()["s"] or 0
+
     return total
+
+
+def _project_payroll_cost(cur, project_id, start=None, end=None):
+    """سهم حقوق و دستمزد یک پروژه از دوره‌های مرتبط."""
+    where = [
+        "r.project_id = ?",
+        "r.status IN ('approved', 'paid')",
+    ]
+    params = [project_id]
+    if start and end:
+        where.append(
+            "(r.start_date IS NULL OR r.start_date <= ? OR r.start_date = '') "
+            "AND (r.end_date IS NULL OR r.end_date >= ? OR r.end_date = '')"
+        )
+        params.extend([end.strftime("%Y-%m-%d"), start.strftime("%Y-%m-%d")])
+    cur.execute(f"""
+        SELECT COALESCE(SUM(s.gross_salary), 0) AS s
+        FROM payroll_slips s
+        JOIN payroll_runs r ON r.id = s.payroll_run_id
+        WHERE {" AND ".join(where)}
+    """, params)
+    return cur.fetchone()["s"] or 0
 
 
 # ========================================================
@@ -146,7 +189,24 @@ def get_kpi(period="all", start_date=None, end_date=None):
         """, params)
         exp2 = cur.fetchone()["s"] or 0
 
-        total_expense = exp1 + exp2
+        # هزینه کل — حقوق و دستمزد (دوره‌های تأیید/پرداخت‌شده)
+        where = ["r.status IN ('approved', 'paid')"]
+        params = []
+        if s and e:
+            where.append(
+                "(r.start_date IS NULL OR r.start_date <= ? OR r.start_date = '') "
+                "AND (r.end_date IS NULL OR r.end_date >= ? OR r.end_date = '')"
+            )
+            params.extend([e.strftime("%Y-%m-%d"), s.strftime("%Y-%m-%d")])
+        cur.execute(f"""
+            SELECT COALESCE(SUM(s.gross_salary), 0) AS s
+            FROM payroll_slips s
+            JOIN payroll_runs r ON r.id = s.payroll_run_id
+            WHERE {" AND ".join(where)}
+        """, params)
+        exp3 = cur.fetchone()["s"] or 0
+
+        total_expense = exp1 + exp2 + exp3
         profit = income - total_expense
         margin = (profit / income * 100) if income > 0 else 0
 
@@ -181,6 +241,8 @@ def get_projects_finance(period="all", start_date=None, end_date=None):
             pid = p["id"]
             income = _project_income(cur, pid, s, e)
             expense = _project_expenses(cur, pid, s, e)
+            # تفکیک سهم حقوق برای شفافیت
+            payroll_cost = _project_payroll_cost(cur, pid, s, e)
             profit = income - expense
             margin = (profit / income * 100) if income > 0 else 0
 
@@ -190,6 +252,7 @@ def get_projects_finance(period="all", start_date=None, end_date=None):
                 "status": p["status"],
                 "income": income,
                 "expense": expense,
+                "payroll_cost": payroll_cost,
                 "profit": profit,
                 "margin": margin,
             })

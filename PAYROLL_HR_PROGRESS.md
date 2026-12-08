@@ -106,3 +106,64 @@ Priority order requested by user:
   `leave_requests`/`leave_balances` tables in both DB inits, service section ۸ in
   `electrocalc/core/payroll.py`, permission e.g. `payroll.leave.manage`,
   feed approved leave hours into `attendance_records.leave_hours`, then UI tabs.
+
+## ۱۴۰۴/۰۷/۲۵ — وضعیت فعلی (ادامه)
+
+### انجام‌شده در این دور
+- **مرخصی/غیبت/مأموریت**: جداول `leave_requests`/`leave_balances` (هر دو DB)، سرویس کامل (درخواست، تأیید/رد/لغو، مانده استحقاقی، اعمال روی attendance هنگام تأیید)، مجوز `payroll.leave.manage`، زیرتب «مرخصی و مأموریت» در ویندوز و اندروید، تست‌ها.
+- **کارگاه‌ها و ردیف‌های پیمان**: جداول `workshops`/`contract_items`/`employee_work_assignments` (هر دو DB)، سرویس کامل (CRUD کارگاه/پیمان با محافظت حذف، تخصیص با بازه و درصد و جلوگیری از تداخل، `end_work_assignment`، `workshop_payroll_report` با سهم درصدی از فیش‌ها)، مجوز `payroll.workshops.manage`، زیرتب «کارگاه و پیمان» در ویندوز و اندروید، تست‌ها (Windows + mobile).
+
+### تست‌ها
+- `pytest tests -q` → ۱۰۰ passed
+- `pytest mobile_app/tests -q` → ۷۳ passed
+
+### باقی‌مانده
+- پرونده پرسنلی کامل (قرارداد، احکام، افراد تحت تکفل، سوابق استخدامی)
+- ماژول مستقل عیدی/سنوات/حق اولاد
+- معافیت‌های مالیاتی و اسناد مالیاتی
+- خروجی‌های بانکی/بیمه/مالیات و تسویه‌حساب کارکنان
+- اتصال کامل گزارش‌ها به داشبورد/بخش مالی
+
+## ۱۴۰۴/۰۷/۲۵ — پرونده پرسنلی (انجام‌شده)
+
+- جداول `employee_contracts`, `employee_decrees`, `employee_dependents`, `employee_history` در هر دو DB (افزودنی).
+- سرویس کامل در `payroll.py` بخش ۱۱: قراردادها، احکام (با `record_history` خودکار در سوابق)، افراد تحت تکفل (حذف مجاز)، سوابق استخدامی، `personnel_file_summary`.
+- مجوزها: `payroll.view` برای خواندن، `payroll.employees.manage` برای نوشتن.
+- UI ویندوز: دکمه «پرونده پرسنلی» در تب پرسنل + دیالوگ Notebook با ۴ تب + فرم افزودن.
+- UI اندروید: لمس روی پرسنل → خلاصه پرونده + دیالوگ افزودن رکورد.
+- تست‌ها: `tests/test_payroll_personnel.py` (۴ تست)، `mobile_app/tests/test_payroll_personnel.py` (۱ تست). mobile_app/tests = ۷۴ passed.
+
+### باقی‌مانده
+- عیدی/سنوات/حق اولاد، معافیت‌های مالیاتی، خروجی‌های بانکی/بیمه/مالیات + تسویه‌حساب، اتصال به داشبورد/مالی، فاز ۴/۵.
+
+## ۱۴۰۴/۰۷/۲۵ — تکمیل نهایی فاز ۲ (همه ماژول‌ها)
+
+### ماژول‌های تکمیل‌شده
+- **مزایا**: `payroll_benefits` (upsert per employee+year+kind) — `calculate_eidi` (سقف ۳ ماه/کف ۱ ماه)، `calculate_seniority` (روزانه=پایه/۳۰)، `calculate_child_allowance` (فرزندان بیمه‌شده × تنظیمات)، `run_benefit_calculation`، `benefits_summary`.
+- **مالیات و معافیت‌ها**: `tax_exemptions` (فعال/بازه‌دار، `employee_tax_exemption_total`) + `tax_documents` (withholding/annual، upsert روی employee+year+kind، `build_tax_document_from_slips` از فیش‌های approved/paid). معافیت‌های فعال مستقیماً در محاسبه `taxable_income` فیش لحاظ می‌شوند.
+- **خروجی‌ها و تسویه**: `export_bank_file` (CSV با payroll.export)، `insurance_report`، `tax_report`، `export_tax_report_csv`، `calculate_settlement` (مانده مرخصی + عیدی/سنوات + وام باقی‌مانده + فیش‌های پرداخت‌نشده)، `save/get/list_settlements` (`employee_settlements`).
+
+### UI
+- ویندوز: در دیالوگ «پرونده پرسنلی» دکمه‌های «مزیت / معافیت مالیاتی / تسویه» + دکمه «خروجی‌های مالی» در هدر تب حقوق (فایل بانکی، گزارش بیمه، گزارش مالیات، CSV مالیات).
+- اندروید: در دیالوگ پرونده پرسنلی سه نوع رکورد جدید + ردیف دکمه‌های خروجی در تب تنظیمات + `_mobile_export`.
+
+### تست‌ها
+- ویندوز: **۱۱۶ passed** | اندروید: **۷۶ passed**
+
+### جداول جدید (همه DBها، افزودنی)
+`leave_requests`, `leave_balances`, `workshops`, `contract_items`, `employee_work_assignments`, `employee_contracts`, `employee_decrees`, `employee_dependents`, `employee_history`, `payroll_benefits`, `tax_exemptions`, `tax_documents`, `employee_settlements`
+
+## ۱۴۰۴/۰۷/۲۵ — فاز ۴/۵: امنیت، پایداری و یکپارچگی نهایی
+
+### انجام‌شده
+- **یکپارچگی مالی**: `create_payroll_run` پارامتر `project_id` گرفت؛ `finance._project_expenses` و `get_kpi` هزینه حقوق (فیش‌های approved/paid) را به تفکیک پروژه لحاظ می‌کنند؛ `get_projects_finance` فیلد `payroll_cost` برمی‌گرداند؛ ستون «حقوق» به جدول تب مالی اضافه شد؛ انتخاب پروژه در دیالوگ ایجاد دوره (ویندوز+موبایل).
+- **داشبورد**: کارت «منابع انسانی و حقوق» (پرسنل فعال، دوره جاری، جمع خالص، مرخصی در انتظار، وام فعال، کارگاه) با fallback امن.
+- **امنیت سرویس**: شکاف‌های `_authorize` در `leave_balance_summary`، `run_benefit_calculation`، `apply_employee_rules`، `get_settlement` (پارامتر `user`) بسته شد — همه ۱۶۴ تابع عمومی بررسی شدند.
+- **Migration verify**: روی کپی DB واقعی — ۴۰→۵۱ جدول، فقط افزودنی، داده‌ها دست‌نخورده (`users=2, employees=1, payroll_runs=2, audit_log=86`).
+
+### تست‌ها
+- ویندوز: **۱۱۸ passed** | اندروید: **۷۶ passed**
+- `tests/test_finance_payroll.py` (۲ تست جدید برای یکپارچگی مالی)
+
+### Build اندروید
+- buildozer لوکال نصب نیست؛ بیلد APK فقط از طریق `.github/workflows/android-build.yml` (CI) انجام می‌شود — نیازمند push (طبق قانون انجام نشد).
