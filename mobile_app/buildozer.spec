@@ -25,6 +25,7 @@ android.accept_sdk_license = True
 p4a.bootstrap = sdl2
 p4a.branch = v2024.01.21
 p4a.commit = v2024.01.21
+p4a.local_recipes = p4a-recipes
 
 [buildozer]
 log_level = 2
