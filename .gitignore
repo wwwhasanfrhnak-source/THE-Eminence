@@ -31,4 +31,4 @@ archive/
 *.db-wal
 *.db-shm
 .qa_out/
-.android_stage/
+android_stage/

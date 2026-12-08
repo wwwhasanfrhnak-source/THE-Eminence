@@ -97,7 +97,7 @@ jobs:
         with:
           path: |
             ~/.buildozer
-            mobile_app/.android_stage/.buildozer
+            mobile_app/android_stage/.buildozer
           key: buildozer-smoke-${{ runner.os }}-p4a-v2024.01.21-v2-${{ hashFiles('mobile_app/buildozer.spec') }}
           restore-keys: |
             buildozer-smoke-${{ runner.os }}-p4a-v2024.01.21-v2-
@@ -105,10 +105,10 @@ jobs:
             buildozer-${{ runner.os }}-p4a-v2024.01.21-v3-
 
       - name: Reset cached Android build tree
-        run: rm -rf mobile_app/.android_stage/.buildozer
+        run: rm -rf mobile_app/android_stage/.buildozer
 
       - name: Build x86_64 release APK
-        working-directory: mobile_app/.android_stage
+        working-directory: mobile_app/android_stage
         env:
           BUILDOZER_WARN_ON_ROOT: "0"
         run: |
@@ -212,7 +212,7 @@ jobs:
           sleep 30
           "$ADB" shell input keyevent 82 >/dev/null 2>&1 || true
 
-          APK=$(find mobile_app/.android_stage/bin -maxdepth 1 -name '*-release.apk' -type f | head -n 1)
+          APK=$(find mobile_app/android_stage/bin -maxdepth 1 -name '*-release.apk' -type f | head -n 1)
           echo "apk=$APK" | tee apk.txt
           BT=$(ls -d "$SDK"/build-tools/*/ 2>/dev/null | sort -V | tail -n 1)
           echo "build-tools=$BT" | tee -a apk.txt

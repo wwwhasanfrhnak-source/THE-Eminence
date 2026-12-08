@@ -107,17 +107,17 @@ jobs:
         with:
           path: |
             ~/.buildozer
-            mobile_app/.android_stage/.buildozer
+            mobile_app/android_stage/.buildozer
           key: buildozer-${{ runner.os }}-p4a-v2024.01.21-v3-${{ hashFiles('mobile_app/buildozer.spec') }}
           restore-keys: |
             buildozer-${{ runner.os }}-p4a-v2024.01.21-v3-
             buildozer-${{ runner.os }}-p4a-v2024.01.21-v2-
 
       - name: Reset cached Android build tree
-        run: rm -rf mobile_app/.android_stage/.buildozer
+        run: rm -rf mobile_app/android_stage/.buildozer
 
       - name: Build debug APK
-        working-directory: mobile_app/.android_stage
+        working-directory: mobile_app/android_stage
         env:
           BUILDOZER_WARN_ON_ROOT: "0"
         run: |
@@ -127,7 +127,7 @@ jobs:
       - name: Locate and rename APK
         id: apk
         run: |
-          APK=$(find mobile_app/.android_stage/bin -maxdepth 1 -name '*-debug.apk' -type f | head -n 1)
+          APK=$(find mobile_app/android_stage/bin -maxdepth 1 -name '*-debug.apk' -type f | head -n 1)
           test -n "$APK"
           mkdir -p artifact
           cp "$APK" artifact/ElectroCalc-v1.0.0.apk
