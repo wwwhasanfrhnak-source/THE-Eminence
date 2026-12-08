@@ -1,61 +1,33 @@
 """تب افت ولتاژ کابل — با اسکرول."""
 
-import tkinter as tk
 from tkinter import ttk, messagebox, StringVar
 
 from electrocalc.config import constants as C
 from electrocalc.core import voltage_drop
+from electrocalc.core import settings as app_settings
+from electrocalc.ui.design_system import icon_button
+from electrocalc.ui.scrollable_frame import ScrollableFrame
 
 
-class VoltageDropTab(ttk.Frame):
+class VoltageDropTab(ScrollableFrame):
     def __init__(self, parent, app):
-        super().__init__(parent)
+        super().__init__(parent, padding=20)
         self.app = app
-        self.voltage_var = StringVar(master=self, value="220")
+        self.voltage_var = StringVar(
+            master=self,
+            value=str(app_settings.get_float("default_voltage", 220)))
         self.current_var = StringVar(master=self, value="")
         self.length_var = StringVar(master=self, value="")
         self.cross_var = StringVar(master=self, value="")
         self.material_var = StringVar(master=self, value="copper")
         self.phase_var = StringVar(master=self, value="1phase")
-        self.cos_var = StringVar(master=self, value="1.0")
+        self.cos_var = StringVar(
+            master=self,
+            value=str(app_settings.get_float("default_cos_phi", 0.9)))
         self.result_drop = StringVar(master=self, value="")
         self.result_percent = StringVar(master=self, value="")
         self.result_end = StringVar(master=self, value="")
-        self._build_scrollable()
         self.build_ui()
-
-    def _build_scrollable(self):
-        """ساخت قاب قابل اسکرول."""
-        container = tk.Frame(self)
-        container.pack(fill="both", expand=True)
-
-        self.canvas = tk.Canvas(container, highlightthickness=0)
-        scrollbar = ttk.Scrollbar(container, orient="vertical",
-                                   command=self.canvas.yview)
-        self.canvas.configure(yscrollcommand=scrollbar.set)
-
-        scrollbar.pack(side="right", fill="y")
-        self.canvas.pack(side="left", fill="both", expand=True)
-
-        self.inner = ttk.Frame(self.canvas, padding=20)
-        self.canvas_window = self.canvas.create_window(
-            (0, 0), window=self.inner, anchor="nw")
-
-        self.inner.bind("<Configure>", self._on_inner_config)
-        self.canvas.bind("<Configure>", self._on_canvas_config)
-        self.canvas.bind_all("<MouseWheel>", self._on_mousewheel)
-
-    def _on_inner_config(self, event):
-        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
-
-    def _on_canvas_config(self, event):
-        self.canvas.itemconfig(self.canvas_window, width=event.width)
-
-    def _on_mousewheel(self, event):
-        try:
-            self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
-        except Exception:
-            pass
 
     def build_ui(self) -> None:
         parent = self.inner
@@ -103,8 +75,8 @@ class VoltageDropTab(ttk.Frame):
         # دکمه‌ها
         btn = ttk.Frame(parent)
         btn.pack(fill="x", pady=(0, 10))
-        ttk.Button(btn, text="محاسبه", command=self.calculate).pack(side="left")
-        ttk.Button(btn, text="پاک کردن", command=self.clear).pack(side="left", padx=8)
+        icon_button(btn, "approve", self.calculate, text="محاسبه").pack(side="left")
+        icon_button(btn, "clear", self.clear).pack(side="left", padx=8)
 
         # نتایج
         res = ttk.LabelFrame(parent, text="نتیجه", padding=10)
@@ -145,11 +117,12 @@ class VoltageDropTab(ttk.Frame):
                 cos_phi=cos_phi,
             )
 
-            self.result_drop.set(f"{res.drop_v:.2f}  V")
-            self.result_percent.set(f"{res.drop_percent:.2f}  %")
-            self.result_end.set(f"{res.end_voltage:.2f}  V")
+            self.result_drop.set(f"{app_settings.fmt(res.drop_v)}  V")
+            self.result_percent.set(f"{app_settings.fmt(res.drop_percent)}  %")
+            self.result_end.set(f"{app_settings.fmt(res.end_voltage)}  V")
             self.app.set_status(
-                f"افت ولتاژ: {res.drop_v:.2f} V ({res.drop_percent:.2f}%)")
+                f"افت ولتاژ: {app_settings.fmt(res.drop_v)} V "
+                f"({app_settings.fmt(res.drop_percent)}%)")
         except ValueError as e:
             self.clear_results()
             messagebox.showerror("خطای ورودی", str(e))
@@ -158,11 +131,13 @@ class VoltageDropTab(ttk.Frame):
             messagebox.showerror("خطای غیرمنتظره", str(e))
 
     def clear(self) -> None:
-        self.voltage_var.set("220")
+        self.voltage_var.set(
+            str(app_settings.get_float("default_voltage", 220)))
         self.current_var.set("")
         self.length_var.set("")
         self.cross_var.set("")
-        self.cos_var.set("1.0")
+        self.cos_var.set(
+            str(app_settings.get_float("default_cos_phi", 0.9)))
         self.clear_results()
 
     def clear_results(self) -> None:

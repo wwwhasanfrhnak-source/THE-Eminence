@@ -19,15 +19,19 @@ COPPER_AMPACITY = {
 
 
 def get_ampacity(cross_section: float) -> float:
-    """جریان مجاز کابل مسی."""
+    """جریان مجاز کابل مسی — کوچک‌ترین سطح استاندارد بزرگ‌تر یا مساوی."""
     if cross_section <= 0:
         raise ValueError("سطح مقطع باید بزرگ‌تر از صفر باشد.")
-    if cross_section not in COPPER_AMPACITY:
-        # نزدیک‌ترین
-        closest = min(COPPER_AMPACITY.keys(),
-                      key=lambda k: abs(k - cross_section))
-        return COPPER_AMPACITY[closest]
-    return COPPER_AMPACITY[cross_section]
+
+    sizes = sorted(COPPER_AMPACITY)
+    if cross_section < sizes[0]:
+        raise ValueError(
+            f"حداقل سطح مقطع جدول {sizes[0]:g} mm² است."
+        )
+    for size in sizes:
+        if cross_section <= size:
+            return COPPER_AMPACITY[size]
+    return COPPER_AMPACITY[sizes[-1]]
 
 
 def max_power(cross_section: float, voltage: float,

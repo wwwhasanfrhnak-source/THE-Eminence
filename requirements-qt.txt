@@ -1,0 +1,3 @@
+# فقط برای اجرای نسخه‌ی آزمایشی Qt (main_qt.py)
+-r requirements.txt
+PySide6==6.12.0

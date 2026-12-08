@@ -1,4 +1,4 @@
-"""Dashboard with KPI cards, a compact chart, and bottom navigation."""
+"""Dashboard with KPI cards, compact charts, and permission-aware navigation."""
 
 import threading
 
@@ -14,9 +14,14 @@ from kivymd.uix.screen import MDScreen
 from kivymd.uix.toolbar import MDTopAppBar
 
 from rtl import rtl
-from views.projects_screen import ProjectsPanel
-from views.users_screen import UsersPanel
-
+from electrocalc.core.zoom import ZOOM_STEP, zoom_percent
+from views.calculators_screen import CalculatorsPanel
+from views.finance_screen import FinancePanel
+from views.global_tools_screen import GlobalToolsPanel
+from views.performance_screen import PerformancePanel
+from views.system_screen import SystemPanel
+from views.warehouse_screen import WarehousePanel
+from views.work_screen import WorkPanel
 
 KPI_ROWS = (
     ("projects", "پروژه‌ها", "projects.view", "briefcase-outline"),
@@ -26,6 +31,8 @@ KPI_ROWS = (
     ("timesheets", "ساعات کار", "timesheets.view", "clock-outline"),
     ("materials", "مصالح", "materials.view", "package-variant-closed"),
     ("customers", "مشتریان", "customers.view", "account-group-outline"),
+    ("warehouse", "انبار", "warehouse.view", "warehouse"),
+    ("pending_approvals", "در انتظار تایید", "reports.approve", "alert-circle-outline"),
 )
 
 
@@ -33,9 +40,24 @@ class BarChart(Widget):
     """Small dependency-free bar chart drawn on the Kivy canvas."""
 
     def __init__(self, **kwargs):
+        from kivy.app import App
+
+        app = App.get_running_app()
+        self._colors = dict(getattr(app, "colors", {}) or {})
         super().__init__(**kwargs)
         self.values = []
         self.bind(pos=self._redraw, size=self._redraw)
+
+    # `app.apply_theme` assigns a fresh `colors` dict to every widget that has
+    # one; the setter keeps canvas drawing in sync with theme switches.
+    @property
+    def colors(self):
+        return self._colors
+
+    @colors.setter
+    def colors(self, value):
+        self._colors = dict(value or {})
+        self._redraw()
 
     def set_values(self, values):
         self.values = list(values or [])
@@ -53,15 +75,17 @@ class BarChart(Widget):
             4.0,
             (self.width - 2 * padding - gap * (count - 1)) / count,
         )
+        baseline = self._colors.get("border", (0.878, 0.906, 0.957, 1))
+        bar_color = self._colors.get("accent", (0.220, 0.404, 0.910, 1))
         with self.canvas:
-            Color(0.878, 0.906, 0.957, 1)
+            Color(*baseline)
             Rectangle(
                 pos=(self.x + padding, self.y + 6),
                 size=(self.width - 2 * padding, 1),
             )
             for index, value in enumerate(reversed(self.values)):
                 height = max(5.0, (self.height - 18) * value / maximum)
-                Color(0.220, 0.404, 0.910, 1)
+                Color(*bar_color)
                 Rectangle(
                     pos=(
                         self.x + padding + index * (bar_width + gap),
@@ -92,8 +116,12 @@ class DashboardScreen(MDScreen):
             elevation=0,
             md_bg_color=self.colors.get("card", (1, 1, 1, 1)),
             specific_text_color=self.colors.get("text", (0.12, 0.16, 0.22, 1)),
-            right_action_items=[["refresh", self._manual_refresh],
-                                ["logout", self._logout]],
+            right_action_items=[
+                ["magnify-minus", self._zoom_out],
+                ["magnify-plus", self._zoom_in],
+                ["refresh", self._manual_refresh],
+                ["logout", self._logout],
+            ],
         )
         layout.add_widget(self.toolbar)
 
@@ -103,34 +131,89 @@ class DashboardScreen(MDScreen):
             text_color_active=self.colors.get("accent"),
         )
         self.home_tab = self._home_tab()
-        self.projects_panel = ProjectsPanel()
-        self.projects_tab = MDBottomNavigationItem(
-            name="projects", text=rtl("پروژه‌ها"), icon="briefcase-outline"
-        )
-        self.projects_tab.add_widget(self.projects_panel)
-        self.users_panel = UsersPanel()
-        self.users_tab = MDBottomNavigationItem(
-            name="users", text=rtl("کاربران"), icon="account-cog-outline"
-        )
-        self.users_tab.add_widget(self.users_panel)
 
+        # Build Panels
+        self.calc_panel = CalculatorsPanel()
+        self.calc_tab = MDBottomNavigationItem(
+            name="calculators", text=rtl("محاسبه"), icon="calculator-variant"
+        )
+        self.calc_tab.add_widget(self.calc_panel)
+
+        self.work_panel = WorkPanel()
+        self.work_tab = MDBottomNavigationItem(
+            name="work", text=rtl("کار"), icon="briefcase-outline"
+        )
+        self.work_tab.add_widget(self.work_panel)
+
+        self.finance_panel = FinancePanel()
+        self.finance_tab = MDBottomNavigationItem(
+            name="finance", text=rtl("مالی"), icon="cash-multiple"
+        )
+        self.finance_tab.add_widget(self.finance_panel)
+
+        self.warehouse_panel = WarehousePanel()
+        self.warehouse_tab = MDBottomNavigationItem(
+            name="warehouse", text=rtl("انبار"), icon="warehouse"
+        )
+        self.warehouse_tab.add_widget(self.warehouse_panel)
+
+        self.perf_panel = PerformancePanel()
+        self.perf_tab = MDBottomNavigationItem(
+            name="performance", text=rtl("عملکرد"), icon="account-star-outline"
+        )
+        self.perf_tab.add_widget(self.perf_panel)
+
+        self.tools_panel = GlobalToolsPanel()
+        self.tools_tab = MDBottomNavigationItem(
+            name="tools", text=rtl("ابزار"), icon="card-search-outline"
+        )
+        self.tools_tab.add_widget(self.tools_panel)
+
+        self.system_panel = SystemPanel()
+        self.system_tab = MDBottomNavigationItem(
+            name="system", text=rtl("سیستم"), icon="cog-outline"
+        )
+        self.system_tab.add_widget(self.system_panel)
+
+        # Add tabs
         self.navigation.add_widget(self.home_tab)
-        self.navigation.add_widget(self.projects_tab)
-        self.navigation.add_widget(self.users_tab)
-        # KivyMD 1.2.0 resolves text_color_normal through ids.tab_bar, which
-        # does not exist yet during __init__, so it must be set afterwards.
+        self.navigation.add_widget(self.calc_tab)
+        self.navigation.add_widget(self.work_tab)
+        self.navigation.add_widget(self.finance_tab)
+        self.navigation.add_widget(self.warehouse_tab)
+        self.navigation.add_widget(self.perf_tab)
+        self.navigation.add_widget(self.tools_tab)
+        self.navigation.add_widget(self.system_tab)
+
         self.navigation.text_color_normal = self.colors.get("muted")
         layout.add_widget(self.navigation)
         self.add_widget(layout)
 
-    # ------------------------------------------------------------------
+    def update_zoom_display(self):
+        from kivy.app import App
+        app = App.get_running_app()
+        scale = getattr(app, "zoom_scale", 1.0)
+        self.toolbar.title = f"ElectroCalc · {zoom_percent(scale)}%"
+
+    def _zoom_in(self, *_args):
+        from kivy.app import App
+        app = App.get_running_app()
+        if app is not None:
+            app.adjust_zoom(ZOOM_STEP)
+
+    def _zoom_out(self, *_args):
+        from kivy.app import App
+        app = App.get_running_app()
+        if app is not None:
+            app.adjust_zoom(-ZOOM_STEP)
+
     def _allowed(self, permission):
         from kivy.app import App
 
         app = App.get_running_app()
         if app is not None and hasattr(app, "has_permission"):
             return app.has_permission(permission)
-        return False
+        return True
 
     def _home_tab(self):
         tab = MDBottomNavigationItem(
@@ -219,7 +302,7 @@ class DashboardScreen(MDScreen):
         self.home_body.add_widget(self.status_label)
         self.home_body.add_widget(
             MDLabel(
-                text=rtl("نمای کلی"),
+                text=rtl("نمای کلی و خلاصه شاخص‌ها"),
                 font_name="Vazirmatn",
                 font_style="Subtitle1",
                 halign="right",
@@ -284,42 +367,23 @@ class DashboardScreen(MDScreen):
             self.chart = BarChart(size_hint_y=None, height="100dp")
             chart_card.add_widget(self.chart)
             self.home_body.add_widget(chart_card)
-        else:
-            self.chart = None
-            self.home_body.add_widget(
-                MDLabel(
-                    text=rtl("هیچ بخشی برای نمایش مجاز نیست."),
-                    font_name="Vazirmatn",
-                    halign="center",
-                    theme_text_color="Secondary",
-                )
-            )
-
-    def _apply_tab_permissions(self):
-        try:
-            managed = list(self.navigation.ids.tab_manager.screens)
-        except (AttributeError, KeyError):
-            managed = []
-        for tab, permission in (
-            (self.projects_tab, "projects.view"),
-            (self.users_tab, "users.view"),
-        ):
-            # ScreenManager does not set ``parent`` on its screens, so
-            # membership in its screen list is the reliable check.
-            allowed = self._allowed(permission)
-            attached = tab in managed
-            if allowed and not attached:
-                self.navigation.add_widget(tab)
-            elif not allowed and attached:
-                self.navigation.remove_widget(tab)
 
     def set_user(self, user, permissions=None) -> None:
         self.permissions = set(permissions or ())
+        active_user = dict(user or {})
+        for panel in (
+            self.work_panel,
+            self.finance_panel,
+            self.warehouse_panel,
+            self.perf_panel,
+            self.tools_panel,
+            self.system_panel,
+        ):
+            panel.current_user = active_user
         try:
-            display_name = user["full_name"] or user["username"]
+            display_name = active_user["full_name"] or active_user["username"]
         except (KeyError, IndexError, TypeError):
             display_name = "کاربر"
-        self._apply_tab_permissions()
         self._populate_home()
         self.welcome_label.text = rtl(f"{display_name}، خوش آمدید")
 
@@ -369,10 +433,12 @@ class DashboardScreen(MDScreen):
             self.chart.set_values(values)
 
     def refresh_panels(self):
-        if self.projects_tab.parent is not None:
-            self.projects_panel.refresh()
-        if self.users_tab.parent is not None:
-            self.users_panel.refresh()
+        self.work_panel.refresh()
+        self.finance_panel.refresh()
+        self.warehouse_panel.refresh()
+        self.perf_panel.refresh()
+        self.tools_panel.refresh()
+        self.system_panel.refresh()
 
     def _manual_refresh(self, *_args):
         from kivy.app import App

@@ -3,8 +3,11 @@
 import tkinter as tk
 from tkinter import ttk, messagebox, StringVar
 
+from electrocalc.ui.font_system import fa, mono
 from electrocalc.config import constants as C
 from electrocalc.core import health as health_module
+from electrocalc.ui.design_system import icon_button, refresh_button
+from electrocalc.ui.premium_components import PageHeader
 from electrocalc.ui.scrollable_frame import ScrollableFrame
 
 
@@ -34,20 +37,16 @@ class HealthTab(ScrollableFrame):
     def build_ui(self):
         p = self.inner
 
-        ttk.Label(p, text="🛡️  بررسی سلامت پایگاه داده",
-                  font=C.FONT_TITLE,
-                  foreground=C.COLOR_HEADER_BG).pack(anchor="w", pady=(0, 6))
-        ttk.Label(p, text="بررسی کامل، فشرده‌سازی و مشکلات اطلاعات",
-                  font=C.FONT_BODY,
-                  foreground=C.COLOR_MUTED).pack(anchor="w", pady=(0, 15))
+        header = PageHeader(p, self.app.palette, title="بررسی سلامت پایگاه داده",
+                            subtitle="بررسی کامل، فشرده‌سازی و مشکلات اطلاعات", eyebrow="نگهداری داده")
+        header.pack(fill="x", pady=(0, 14))
 
         # دکمه‌ها
         btns = ttk.Frame(p)
         btns.pack(fill="x", pady=(0, 15))
-        ttk.Button(btns, text="🔄 بررسی مجدد",
-                   command=self.refresh).pack(side="left")
-        ttk.Button(btns, text="🗜️ فشرده‌سازی (VACUUM)",
-                   command=self._vacuum).pack(side="left", padx=8)
+        refresh_button(btns, self.refresh).pack(side="left")
+        icon_button(btns, "refresh", self._vacuum,
+                    text="VACUUM").pack(side="left", padx=8)
 
         # ===== کارت‌های خلاصه =====
         self.cards_frame = tk.Frame(p, bg=C.COLOR_BG)
@@ -60,7 +59,7 @@ class HealthTab(ScrollableFrame):
         self.status_var = StringVar(value="در حال بررسی...")
         self.status_label = tk.Label(status_box,
                                        textvariable=self.status_var,
-                                       font=("Segoe UI", 12, "bold"),
+                                       font=fa(12, "bold"),
                                        bg=C.COLOR_BG,
                                        fg=C.COLOR_MUTED, anchor="e")
         self.status_label.pack(fill="x", pady=5)
@@ -103,7 +102,8 @@ class HealthTab(ScrollableFrame):
 
         # کارت‌ها
         cards = [
-            ("💾", "حجم دیتابیس", r["db_size_str"], C.COLOR_HEADER_BG),
+            ("💾", "حجم دیتابیس", r["db_size_str"],
+             self.app.palette["info"]),
             ("📊", "کل رکوردها", f"{r['total_records']:,}", C.COLOR_SUCCESS),
             ("📋", "تعداد جدول", f"{len(r['tables'])}", C.COLOR_ACCENT),
             ("⚠️", "هشدارها", f"{len(r['warnings'])}",
@@ -116,9 +116,9 @@ class HealthTab(ScrollableFrame):
                             highlightthickness=2)
             card.pack(side="right", fill="both", expand=True, padx=4)
 
-            tk.Label(card, text=icon, font=("Segoe UI", 18),
+            tk.Label(card, text=icon, font=("Segoe UI Emoji", 18),
                      bg=C.COLOR_TAB_BG, fg=color).pack(pady=(10, 2))
-            tk.Label(card, text=str(value), font=("Segoe UI", 14, "bold"),
+            tk.Label(card, text=str(value), font=mono(14, "bold"),
                      bg=C.COLOR_TAB_BG, fg=C.COLOR_TEXT).pack()
             tk.Label(card, text=title, font=C.FONT_SMALL,
                      bg=C.COLOR_TAB_BG, fg=C.COLOR_MUTED).pack(pady=(0, 10))

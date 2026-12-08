@@ -1,6 +1,7 @@
 """منطق مدیریت تسک‌ها (کارهای پروژه)."""
 
 from datetime import datetime
+from electrocalc.auth import security
 from electrocalc.data.database import get_connection
 
 
@@ -21,6 +22,7 @@ STATUS_FA = {
 
 def create_task(project_id, title, description="", assigned_to="",
                 priority="medium", due_date="", created_by=""):
+    security.require("tasks.create")
     if not title.strip():
         raise ValueError("عنوان تسک الزامی است.")
     if not project_id:
@@ -40,6 +42,7 @@ def create_task(project_id, title, description="", assigned_to="",
         tid = cur.lastrowid
     finally:
         conn.close()
+    security.audit("create", "task", tid, f"ایجاد تسک {title.strip()}")
 
     if assigned_to:
         try:
@@ -57,6 +60,7 @@ def create_task(project_id, title, description="", assigned_to="",
 
 
 def list_tasks(project_id=None, assigned_to=None, status=None):
+    security.require("tasks.view")
     conn = get_connection()
     cur = conn.cursor()
     query = """
@@ -93,6 +97,7 @@ def list_tasks(project_id=None, assigned_to=None, status=None):
 
 
 def get_task(tid):
+    security.require_any(("tasks.view", "tasks.edit", "tasks.delete"))
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("""
@@ -108,6 +113,7 @@ def get_task(tid):
 
 def update_task(tid, title, description="", assigned_to="",
                 priority="medium", status="pending", due_date=""):
+    security.require("tasks.edit")
     if not title.strip():
         raise ValueError("عنوان تسک الزامی است.")
     conn = get_connection()
@@ -124,12 +130,17 @@ def update_task(tid, title, description="", assigned_to="",
         """, (title.strip(), description, assigned_to, priority,
               status, due_date, completed, tid))
         conn.commit()
-        return cur.rowcount > 0
+        changed = cur.rowcount > 0
+        if changed:
+            security.audit("update", "task", tid,
+                           f"ویرایش تسک {title.strip()}")
+        return changed
     finally:
         conn.close()
 
 
 def toggle_task(tid):
+    security.require("tasks.edit")
     t = get_task(tid)
     if not t:
         return False
@@ -142,18 +153,23 @@ def toggle_task(tid):
     """, (new_status, completed, tid))
     conn.commit()
     conn.close()
+    security.audit("update", "task", tid,
+                   f"تغییر وضعیت تسک به {new_status}")
     return True
 
 
 def delete_task(tid):
+    security.require("tasks.delete")
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("DELETE FROM tasks WHERE id = ?", (tid,))
     conn.commit()
     conn.close()
+    security.audit("delete", "task", tid, f"حذف تسک {tid}")
 
 
 def project_progress(project_id):
+    security.require_any(("tasks.view", "projects.view"))
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("SELECT COUNT(*) AS c FROM tasks WHERE project_id = ?",
@@ -174,6 +190,7 @@ def project_progress(project_id):
 
 
 def get_active_users():
+    security.require_any(("tasks.view", "tasks.create", "tasks.edit"))
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("""

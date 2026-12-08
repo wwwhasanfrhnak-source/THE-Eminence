@@ -5,6 +5,8 @@ from tkinter import ttk, messagebox
 
 from electrocalc.auth import users
 from electrocalc.config import constants as C
+from electrocalc.ui.design_system import apply_icon, fit_dialog, pill_button
+from electrocalc.ui.premium_components import harmonize_dialog
 
 
 class ChangePasswordDialog:
@@ -21,18 +23,14 @@ class ChangePasswordDialog:
         self.win.grab_set()
 
         h = 320 if need_old else 260
-        self.win.geometry(f"400x{h}")
 
-        self._center(parent)
         self._build_ui()
+        self._center(parent)
+        harmonize_dialog(self.win)
 
     def _center(self, parent) -> None:
-        self.win.update_idletasks()
-        w = 400
         h = 320 if self.need_old else 260
-        px = parent.winfo_rootx() + parent.winfo_width() // 2 - w // 2
-        py = parent.winfo_rooty() + parent.winfo_height() // 2 - h // 2
-        self.win.geometry(f"{w}x{h}+{px}+{py}")
+        fit_dialog(self.win, 400, h, parent)
 
     def _build_ui(self) -> None:
         tk.Label(
@@ -73,9 +71,9 @@ class ChangePasswordDialog:
         btn_frame = tk.Frame(self.win, bg=C.COLOR_BG)
         btn_frame.pack(pady=20)
 
-        ttk.Button(btn_frame, text="ذخیره", command=self._save).pack(
-            side="left", padx=5, ipadx=15, ipady=3)
-        ttk.Button(btn_frame, text="انصراف", command=self._cancel).pack(
+        save_btn = pill_button(btn_frame, "ذخیره", command=self._save)
+        save_btn.pack(side="left", padx=5, ipadx=15, ipady=3)
+        pill_button(btn_frame, "انصراف", command=self._cancel).pack(
             side="left", padx=5, ipadx=15, ipady=3)
 
     def _save(self) -> None:

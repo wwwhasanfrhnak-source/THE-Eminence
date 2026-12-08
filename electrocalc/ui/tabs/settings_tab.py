@@ -3,10 +3,13 @@
 import tkinter as tk
 from tkinter import ttk, messagebox, StringVar
 
+from electrocalc.ui.font_system import mono
 from electrocalc.config import constants as C
 from electrocalc.config import themes as themes_module
 from electrocalc.core import settings as st
 from electrocalc.core import audit as audit_module
+from electrocalc.ui.design_system import icon_button
+from electrocalc.ui.premium_components import PageHeader
 from electrocalc.ui.scrollable_frame import ScrollableFrame
 
 
@@ -23,12 +26,9 @@ class SettingsTab(ScrollableFrame):
     def build_ui(self):
         p = self.inner
 
-        ttk.Label(p, text="⚙️  تنظیمات برنامه",
-                  font=C.FONT_TITLE,
-                  foreground=C.COLOR_HEADER_BG).pack(anchor="w", pady=(0, 6))
-        ttk.Label(p, text="تنظیمات کلی نرم‌افزار",
-                  font=C.FONT_BODY,
-                  foreground=C.COLOR_MUTED).pack(anchor="w", pady=(0, 15))
+        header = PageHeader(p, self.app.palette, title="تنظیمات برنامه",
+                            subtitle="تنظیمات کلی نرم‌افزار", eyebrow="پیکربندی")
+        header.pack(fill="x", pady=(0, 14))
 
         # ===== تم =====
         appear = ttk.LabelFrame(p, text="🎨 تم", padding=15)
@@ -46,10 +46,8 @@ class SettingsTab(ScrollableFrame):
         combo.bind("<<ComboboxSelected>>",
                     lambda e: self._apply_theme_now())
 
-        ttk.Button(appear, text="🎨 اعمال تم",
-                   command=self._apply_theme_now).grid(
-            row=1, column=0, columnspan=2, sticky="w",
-            pady=(8, 0), ipadx=15)
+        icon_button(appear, "approve", self._apply_theme_now).grid(
+            row=1, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
         # ===== حالت اسکرول =====
         scroll_box = ttk.LabelFrame(p, text="📜 حالت اسکرول‌بار", padding=15)
@@ -94,7 +92,7 @@ class SettingsTab(ScrollableFrame):
         self.speed_scale.pack(side="right", fill="x", expand=True)
 
         ttk.Label(speed_frame, textvariable=self.scroll_speed_label,
-                  font=("Consolas", 11, "bold"),
+                  font=mono(11, "bold"),
                   foreground=C.COLOR_HEADER_BG,
                   width=6).pack(side="left", padx=8)
 
@@ -159,12 +157,9 @@ class SettingsTab(ScrollableFrame):
         btns = ttk.Frame(p)
         btns.pack(fill="x", pady=(15, 0))
 
-        ttk.Button(btns, text="💾 ذخیره تنظیمات",
-                   command=self._save).pack(side="left", ipadx=20)
-        ttk.Button(btns, text="🔄 بازگردانی",
-                   command=self.load).pack(side="left", padx=8)
-        ttk.Button(btns, text="⚠️ پیش‌فرض‌ها",
-                   command=self._reset).pack(side="left")
+        icon_button(btns, "download", self._save).pack(side="left", ipadx=20)
+        icon_button(btns, "refresh", self.load).pack(side="left", padx=8)
+        icon_button(btns, "refresh", self._reset).pack(side="left")
 
     def _add_entry(self, parent, row, key, label):
         ttk.Label(parent, text=label, font=C.FONT_BODY).grid(
@@ -334,6 +329,8 @@ class SettingsTab(ScrollableFrame):
         ):
             return
         st.reset_all()
+        if hasattr(self.app, "zoom_controller"):
+            self.app.zoom_controller.reset()
         self.load()
 
         # اعمال زنده

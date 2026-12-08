@@ -5,6 +5,11 @@ from tkinter import ttk, messagebox, StringVar
 
 from electrocalc.config import constants as C
 from electrocalc.core import customers as customers_module
+from electrocalc.ui.design_system import fit_dialog, icon_button, pill_button, refresh_button
+from electrocalc.ui.labels import project_status_fa
+from electrocalc.ui.premium_components import (
+    PageHeader, harmonize_dialog, money_text,
+)
 from electrocalc.ui.scrollable_frame import ScrollableFrame
 
 
@@ -15,35 +20,34 @@ class CustomersTab(ScrollableFrame):
         self.build_ui()
         self.refresh()
 
-    def _is_admin(self):
-        return (self.app.current_user
-                and self.app.current_user["role"] == "admin")
+    def _can(self, permission):
+        user = getattr(self.app, "current_user", None)
+        if not user:
+            return False
+        from electrocalc.auth import permissions as perms_module
+        return perms_module.has_permission(user, permission)
 
     def build_ui(self):
         p = self.inner
 
-        ttk.Label(p, text="👥  مدیریت مشتریان",
-                  font=C.FONT_TITLE,
-                  foreground=C.COLOR_HEADER_BG).pack(anchor="w", pady=(0, 6))
-        ttk.Label(p, text="اطلاعات کامل مشتریان و سابقه پروژه‌هایشان",
-                  font=C.FONT_BODY,
-                  foreground=C.COLOR_MUTED).pack(anchor="w", pady=(0, 15))
+        header = PageHeader(p, self.app.palette, title="مدیریت مشتریان",
+                            subtitle="اطلاعات کامل مشتریان و سابقه پروژه‌هایشان", eyebrow="ارتباط با مشتری")
+        header.pack(fill="x", pady=(0, 14))
 
         # نوار دکمه‌ها
         bar = ttk.Frame(p)
         bar.pack(fill="x", pady=(0, 12))
 
-        ttk.Button(bar, text="+ مشتری جدید",
-                   command=self._new).pack(side="left")
-        ttk.Button(bar, text="✏️ ویرایش",
-                   command=self._edit).pack(side="left", padx=8)
-        ttk.Button(bar, text="📁 پروژه‌های این مشتری",
-                   command=self._show_projects).pack(side="left")
-        if self._is_admin():
-            ttk.Button(bar, text="🗑 حذف",
-                       command=self._delete).pack(side="left", padx=8)
-        ttk.Button(bar, text="🔄 بروزرسانی",
-                   command=self.refresh).pack(side="left")
+        if self._can("customers.create"):
+            icon_button(bar, "add", self._new).pack(side="left")
+        if self._can("customers.edit"):
+            icon_button(bar, "edit", self._edit).pack(side="left", padx=8)
+        if self._can("customers.view"):
+            icon_button(bar, "view", self._show_projects).pack(side="left")
+        if self._can("customers.delete"):
+            icon_button(bar, "delete", self._delete).pack(
+                side="left", padx=8)
+        refresh_button(bar, self.refresh).pack(side="left")
 
         # جستجو
         s = ttk.Frame(p)
@@ -105,11 +109,17 @@ class CustomersTab(ScrollableFrame):
         return int(s[0])
 
     def _new(self):
+        if not self._can("customers.create"):
+            messagebox.showerror("دسترسی", "مجوز ایجاد مشتری را ندارید.")
+            return
         CustomerDialog(self.winfo_toplevel(), on_done=self.refresh,
                         created_by=(self.app.current_user["username"]
                                     if self.app.current_user else ""))
 
     def _edit(self):
+        if not self._can("customers.edit"):
+            messagebox.showerror("دسترسی", "مجوز ویرایش مشتری را ندارید.")
+            return
         cid = self._selected_id()
         if not cid:
             return
@@ -117,6 +127,9 @@ class CustomersTab(ScrollableFrame):
                         customer_id=cid)
 
     def _delete(self):
+        if not self._can("customers.delete"):
+            messagebox.showerror("دسترسی", "مجوز حذف مشتری را ندارید.")
+            return
         cid = self._selected_id()
         if not cid:
             return
@@ -126,6 +139,9 @@ class CustomersTab(ScrollableFrame):
         self.refresh()
 
     def _show_projects(self):
+        if not self._can("customers.view"):
+            messagebox.showerror("دسترسی", "مجوز مشاهده مشتریان را ندارید.")
+            return
         cid = self._selected_id()
         if not cid:
             return
@@ -137,7 +153,7 @@ class CustomersTab(ScrollableFrame):
 
         win = tk.Toplevel(self.winfo_toplevel())
         win.title(f"پروژه‌های {c['name']}")
-        win.geometry("700x500")
+        fit_dialog(win, 700, 500, self.winfo_toplevel())
         win.configure(bg=C.COLOR_BG)
         win.transient(self.winfo_toplevel())
         win.grab_set()
@@ -152,7 +168,7 @@ class CustomersTab(ScrollableFrame):
 
         tk.Label(win,
                  text=f"📊 مجموع پروژه‌ها: {stats['projects']}   |   "
-                      f"💰 مجموع هزینه‌ها: {stats['total_expenses']:,.0f} تومان",
+                      f"💰 مجموع هزینه‌ها: {money_text(stats['total_expenses'])}",
                  font=C.FONT_HEADER, bg=C.COLOR_BG,
                  fg=C.COLOR_SUCCESS).pack(pady=(0, 15))
 
@@ -179,9 +195,8 @@ class CustomersTab(ScrollableFrame):
             tree.column("end", width=100, anchor="center")
             tree.pack(fill="both", expand=True)
 
-            from electrocalc.core.projects import STATUS_FA
             for p in projects:
-                status_fa = STATUS_FA.get(p["status"], p["status"])
+                status_fa = project_status_fa(p["status"])
                 tree.insert("", "end", values=(
                     p["id"], p["name"], status_fa,
                     p["start_date"] or "-", p["end_date"] or "-"))
@@ -200,12 +215,13 @@ class CustomerDialog:
 
         self.win = tk.Toplevel(parent)
         self.win.title("مشتری جدید" if not customer_id else "ویرایش مشتری")
-        self.win.geometry("520x620")
+        fit_dialog(self.win, 520, 620, parent)
         self.win.configure(bg=C.COLOR_BG)
         self.win.transient(parent)
         self.win.grab_set()
 
         self._build_ui()
+        harmonize_dialog(self.win)
         if customer_id:
             self._load()
 
@@ -244,7 +260,7 @@ class CustomerDialog:
         tk.Label(f, text="آدرس:", font=C.FONT_BODY,
                  bg=C.COLOR_BG).grid(row=row, column=0,
                                       sticky="nw", pady=6, padx=(0, 8))
-        self.address_text = tk.Text(f, width=30, height=3, font=C.FONT_BODY)
+        self.address_text = tk.Text(f, width=30, height=2, font=C.FONT_BODY)
         self.address_text.grid(row=row, column=1, sticky="ew", pady=6)
 
         # یادداشت
@@ -252,17 +268,15 @@ class CustomerDialog:
         tk.Label(f, text="یادداشت:", font=C.FONT_BODY,
                  bg=C.COLOR_BG).grid(row=row, column=0,
                                       sticky="nw", pady=6, padx=(0, 8))
-        self.notes_text = tk.Text(f, width=30, height=4, font=C.FONT_BODY)
+        self.notes_text = tk.Text(f, width=30, height=2, font=C.FONT_BODY)
         self.notes_text.grid(row=row, column=1, sticky="ew", pady=6)
 
         f.columnconfigure(1, weight=1)
 
         btns = tk.Frame(self.win, bg=C.COLOR_BG)
         btns.pack(pady=20)
-        ttk.Button(btns, text="💾 ذخیره",
-                   command=self._save).pack(side="left", padx=5,
-                                             ipadx=20, ipady=4)
-        ttk.Button(btns, text="انصراف",
+        pill_button(btns, "ذخیره", command=self._save).pack(side="left", padx=5)
+        pill_button(btns, "انصراف",
                    command=self.win.destroy).pack(side="left", padx=5,
                                                     ipadx=20, ipady=4)
 

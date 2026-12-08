@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import os
 import ssl
@@ -39,51 +38,38 @@ def _app_dir():
     return path
 
 
-def _cleartext_host_allowed(host):
-    host = (host or "").strip().strip(".").lower()
-    if not host:
-        return False
-    if host in ("localhost", "127.0.0.1", "::1") or host.endswith(".local"):
-        return True
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        # Single-label hostnames are only resolvable inside the LAN.
-        return "." not in host
-    return (
-        address.is_private
-        or address.is_loopback
-        or address.is_link_local
-    )
-
-
 def normalize_server(server):
     value = str(server or "").strip()
     if not value:
         raise ApiError("آدرس سرور را وارد کنید.")
     if "://" not in value:
-        value = "http://" + value
+        value = "https://" + value
     parts = urlsplit(value)
     scheme = parts.scheme.lower()
-    if scheme not in ("http", "https"):
-        raise ApiError("آدرس سرور باید http یا https باشد.")
+    if scheme != "https":
+        raise ApiError(
+            "همگام‌سازی فقط با HTTPS رمزنگاری‌شده مجاز است؛ "
+            "سرور HTTP ناامن پشتیبانی نمی‌شود."
+        )
     if not parts.hostname:
         raise ApiError("آدرس سرور معتبر نیست.")
-    if scheme == "http" and not _cleartext_host_allowed(parts.hostname):
-        raise ApiError(
-            "ارتباط بدون رمزنگاری فقط برای شبکه محلی مجاز است؛ "
-            "برای این سرور از https استفاده کنید."
-        )
     return value.rstrip("/")
 
 
 def _tls_context():
-    try:
-        import certifi
-
-        context = ssl.create_default_context(cafile=certifi.where())
-    except Exception:
-        context = ssl.create_default_context()
+    ca_file = os.environ.get("ELECTROCALC_SYNC_CA_FILE", "").strip()
+    if not ca_file:
+        bundled_ca = _app_dir() / "lan_sync_ca.pem"
+        if bundled_ca.is_file():
+            ca_file = str(bundled_ca)
+    if ca_file:
+        context = ssl.create_default_context(cafile=ca_file)
+    else:
+        try:
+            import certifi
+            context = ssl.create_default_context(cafile=certifi.where())
+        except ImportError:
+            context = ssl.create_default_context()
     try:
         context.minimum_version = ssl.TLSVersion.TLSv1_2
     except (AttributeError, ValueError):
@@ -123,8 +109,8 @@ def _write_json(path, payload):
         except OSError:
             pass
         temporary.replace(path)
-    except OSError:
-        pass
+    except OSError as exc:
+        raise ApiError("ذخیره‌سازی محلی برنامه ناموفق بود.") from exc
 
 
 def _request(server, method, path, payload=None, token=None):
@@ -137,7 +123,7 @@ def _request(server, method, path, payload=None, token=None):
         headers["Authorization"] = f"Bearer {token}"
     url = normalize_server(server) + path
     request = Request(url, data=body, headers=headers, method=method)
-    context = _tls_context() if url.lower().startswith("https://") else None
+    context = _tls_context()
     try:
         with urlopen(
             request, timeout=TIMEOUT_SECONDS, context=context
@@ -145,8 +131,16 @@ def _request(server, method, path, payload=None, token=None):
             data = response.read(MAX_RESPONSE_BYTES + 1)
     except HTTPError as exc:
         try:
-            message = json.loads(exc.read().decode("utf-8")).get("error")
-        except Exception:
+            error_body = exc.read(MAX_RESPONSE_BYTES + 1)
+            if len(error_body) > MAX_RESPONSE_BYTES:
+                raise ValueError("پاسخ خطای سرور بیش از اندازه مجاز است.")
+            error_payload = json.loads(error_body.decode("utf-8"))
+            message = (
+                error_payload.get("error")
+                if isinstance(error_payload, dict)
+                else ""
+            )
+        except (UnicodeDecodeError, ValueError):
             message = ""
         raise ApiError(message or f"خطای سرور ({exc.code})", exc.code) from exc
     except (URLError, TimeoutError, OSError) as exc:
@@ -172,15 +166,36 @@ def login(server, username, password):
             "device_name": device_name,
         },
     )
-    save_session(
-        {
-            "server": normalize_server(server),
-            "token": data.get("token", ""),
-            "username": username,
-            "expires_at": data.get("expires_at", ""),
-            "permissions": list(data.get("permissions") or []),
-        }
-    )
+    if (
+        not isinstance(data, dict)
+        or not isinstance(data.get("token"), str)
+        or not data["token"].strip()
+    ):
+        raise ApiError("پاسخ ورود سرور فاقد نشست معتبر است.")
+    permissions = data.get("permissions") or []
+    if not isinstance(permissions, list) or not all(
+        isinstance(permission, str) for permission in permissions
+    ):
+        raise ApiError("فهرست مجوزهای پاسخ ورود معتبر نیست.")
+    token = str(data["token"])
+    session = {
+        "server": normalize_server(server),
+        "token": token,
+        "username": username,
+        "expires_at": data.get("expires_at", ""),
+        "permissions": permissions,
+    }
+    try:
+        save_session(session)
+    except ApiError:
+        try:
+            _request(server, "POST", "/v1/logout", {}, token=token)
+        except ApiError as revoke_error:
+            raise ApiError(
+                "ذخیره امن نشست ناموفق بود و لغو نشست صادرشده در سرور "
+                "نیز تأیید نشد؛ مدیر باید نشست را لغو کند."
+            ) from revoke_error
+        raise
     return data
 
 
@@ -189,11 +204,18 @@ def me(server, token):
 
 
 def logout(server, token):
-    try:
-        _request(server, "POST", "/v1/logout", {}, token=token)
-    except ApiError:
-        pass
+    remote_error = None
+    if token:
+        try:
+            _request(server, "POST", "/v1/logout", {}, token=token)
+        except ApiError as exc:
+            remote_error = exc
     clear_session()
+    if remote_error is not None:
+        raise ApiError(
+            "نشست از این دستگاه پاک شد، اما لغو نشست در سرور تأیید نشد؛ "
+            "توکن ممکن است تا انقضا معتبر بماند."
+        ) from remote_error
 
 
 def summary(server, token):
@@ -205,34 +227,70 @@ def delta(server, token, since=""):
     return _request(server, "GET", f"/v1/delta?{query}", token=token)
 
 
+def merge(server, token, payload):
+    return _request(server, "POST", "/v1/merge", payload, token=token)
+
+
 def save_session(session):
     path = _app_dir() / SESSION_FILE
     payload = json.dumps(session, ensure_ascii=False).encode("utf-8")
-    try:
-        import secure_store
+    import secure_store
 
-        if secure_store.write_encrypted(path, payload):
-            return
-    except Exception:
-        pass
+    try:
+        android = secure_store.is_android()
+    except secure_store.PlatformDetectionError as exc:
+        raise ApiError(
+            "تشخیص Android ناموفق بود؛ برای جلوگیری از ذخیره ناامن، "
+            "نشست ذخیره نشد."
+        ) from exc
+    if android:
+        if not secure_store.write_encrypted(path, payload):
+            raise ApiError(
+                "ذخیره نشست در Android Keystore ناموفق بود؛ "
+                "برای جلوگیری از ذخیره رمز نشده، ورود لغو شد."
+            )
+        return
+    if secure_store.write_encrypted(path, payload):
+        return
     _write_json(path, session)
 
 
 def load_session():
     path = _app_dir() / SESSION_FILE
-    try:
-        import secure_store
+    import secure_store
 
+    try:
+        android = secure_store.is_android()
+    except secure_store.PlatformDetectionError as exc:
+        raise ApiError(
+            "تشخیص Android ناموفق بود؛ نشست محلی خوانده نشد."
+        ) from exc
+    try:
         payload = secure_store.read_encrypted(path)
         if payload:
             data = json.loads(payload.decode("utf-8"))
-            if data.get("server") and data.get("token"):
+            if (
+                isinstance(data, dict)
+                and isinstance(data.get("server"), str)
+                and data["server"]
+                and isinstance(data.get("token"), str)
+                and data["token"]
+            ):
                 return data
-    except Exception:
-        pass
+    except (UnicodeDecodeError, ValueError, TypeError):
+        if android:
+            return None
+    if android:
+        return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        if data.get("server") and data.get("token"):
+        if (
+            isinstance(data, dict)
+            and isinstance(data.get("server"), str)
+            and data["server"]
+            and isinstance(data.get("token"), str)
+            and data["token"]
+        ):
             return data
     except (OSError, ValueError, TypeError):
         pass
@@ -242,5 +300,7 @@ def load_session():
 def clear_session():
     try:
         (_app_dir() / SESSION_FILE).unlink()
-    except OSError:
-        pass
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise ApiError("پاک‌کردن نشست محلی ناموفق بود.") from exc

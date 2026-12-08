@@ -12,26 +12,39 @@ from PySide6.QtWidgets import (
 
 from electrocalc.core.income_trends import get_income_trends
 
+try:
+    from electrocalc.ui.font_system import (
+        FONT_EN,
+        FONT_FA,
+        FONT_MONO,
+        register_bundled_fonts,
+    )
+except Exception:  # pragma: no cover - fallback for minimal Qt installs
+    FONT_FA, FONT_EN, FONT_MONO = "Segoe UI", "Segoe UI", "Consolas"
 
-STYLE = """
-QMainWindow, QWidget { background: #F5F7FB; color: #20283A; font-family: "Segoe UI"; font-size: 10pt; }
-QFrame#Sidebar { background: #FFFFFF; border: 1px solid #E8ECF3; border-radius: 16px; }
-QFrame#Header, QFrame#Card { background: #FFFFFF; border: 1px solid #E8ECF3; border-radius: 14px; }
-QLabel#Brand { color: #6D45D8; font-size: 20pt; font-weight: 700; }
-QLabel#Subtitle, QLabel#Muted, QLabel#Caption { color: #7B8496; }
-QLabel#Subtitle { font-size: 8pt; }
-QLabel#Title { color: #20283A; font-size: 18pt; font-weight: 700; }
-QLabel#Number { color: #6D45D8; font-size: 25pt; font-weight: 700; }
-QLabel#CardTitle { color: #566176; font-size: 10pt; font-weight: 600; }
-QPushButton#Nav { background: transparent; color: #667085; border: 0; border-radius: 9px; padding: 12px 10px; text-align: right; }
-QPushButton#Nav:hover { background: #F3F0FF; color: #6D45D8; }
-QPushButton#Nav:checked { background: #F0ECFF; color: #6D45D8; border-right: 3px solid #6D45D8; font-weight: 700; }
-QPushButton#Action { background: #6D45D8; color: white; border: 0; border-radius: 9px; padding: 10px 17px; font-weight: 600; }
-QPushButton#Action:hover { background: #5836BF; }
-QProgressBar { background: #EEF0F5; border: 0; border-radius: 5px; height: 10px; text-align: center; }
-QProgressBar::chunk { background: #7B57DF; border-radius: 5px; }
-QTableWidget { background: #FFFFFF; alternate-background-color: #F8F9FC; border: 1px solid #E8ECF3; border-radius: 10px; gridline-color: #EDF0F5; }
-QHeaderView::section { background: #F5F6FA; color: #596477; padding: 9px; border: 0; font-weight: 600; }
+    def register_bundled_fonts(force=False):
+        return []
+
+
+STYLE = f"""
+QMainWindow, QWidget {{ background: #F5F7FB; color: #20283A; font-family: "{FONT_FA}", "{FONT_EN}", "Segoe UI"; font-size: 10pt; }}
+QFrame#Sidebar {{ background: #FFFFFF; border: 1px solid #E8ECF3; border-radius: 16px; }}
+QFrame#Header, QFrame#Card {{ background: #FFFFFF; border: 1px solid #E8ECF3; border-radius: 14px; }}
+QLabel#Brand {{ color: #6D45D8; font-family: "{FONT_EN}", "{FONT_FA}"; font-size: 20pt; font-weight: 700; }}
+QLabel#Subtitle, QLabel#Muted, QLabel#Caption {{ color: #7B8496; }}
+QLabel#Subtitle {{ font-size: 8pt; }}
+QLabel#Title {{ color: #20283A; font-size: 18pt; font-weight: 700; }}
+QLabel#Number {{ color: #6D45D8; font-family: "{FONT_MONO}", "{FONT_EN}"; font-size: 25pt; font-weight: 700; }}
+QLabel#CardTitle {{ color: #566176; font-size: 10pt; font-weight: 600; }}
+QPushButton#Nav {{ background: transparent; color: #667085; border: 0; border-radius: 9px; padding: 12px 10px; text-align: right; }}
+QPushButton#Nav:hover {{ background: #F3F0FF; color: #6D45D8; }}
+QPushButton#Nav:checked {{ background: #F0ECFF; color: #6D45D8; border-right: 3px solid #6D45D8; font-weight: 700; }}
+QPushButton#Action {{ background: #6D45D8; color: white; border: 0; border-radius: 9px; padding: 10px 17px; font-weight: 600; }}
+QPushButton#Action:hover {{ background: #5836BF; }}
+QProgressBar {{ background: #EEF0F5; border: 0; border-radius: 5px; height: 10px; text-align: center; }}
+QProgressBar::chunk {{ background: #7B57DF; border-radius: 5px; }}
+QTableWidget {{ background: #FFFFFF; alternate-background-color: #F8F9FC; border: 1px solid #E8ECF3; border-radius: 10px; gridline-color: #EDF0F5; font-family: "{FONT_FA}", "{FONT_EN}"; }}
+QHeaderView::section {{ background: #F5F6FA; color: #596477; padding: 9px; border: 0; font-weight: 600; }}
 """
 
 
@@ -56,7 +69,7 @@ class TrendChart(QWidget):
         painter.fillRect(self.rect(), QColor("white"))
         left, right, top, bottom = 38, self.width() - 18, 30, self.height() - 30
         painter.setPen(QColor("#20283A"))
-        painter.setFont(QFont("Segoe UI", 10, QFont.DemiBold))
+        painter.setFont(QFont(FONT_FA, 10, QFont.DemiBold))
         painter.drawText(0, 20, self.width(), 22, Qt.AlignRight, self.title)
         chart_top, chart_bottom = top + 18, bottom - 18
         for i in range(4):
@@ -78,7 +91,7 @@ class TrendChart(QWidget):
         for point in points:
             painter.drawEllipse(point, 4, 4)
         painter.setPen(QColor("#8991A1"))
-        painter.setFont(QFont("Segoe UI", 8))
+        painter.setFont(QFont(FONT_MONO, 8))
         for i, label in enumerate(self.labels):
             x = left + i * (right - left) / max(1, len(self.labels) - 1)
             painter.drawText(QRectF(x - 25, chart_bottom + 7, 50, 18), Qt.AlignHCenter, label)
@@ -390,9 +403,11 @@ class EminenceWindow(QMainWindow):
 
 
 def main():
+    register_bundled_fonts()
     app = QApplication(sys.argv)
     app.setLayoutDirection(Qt.RightToLeft)
     app.setStyle("Fusion")
+    app.setFont(QFont(FONT_FA, 10))
     app.setStyleSheet(STYLE)
     window = EminenceWindow()
     window.show()

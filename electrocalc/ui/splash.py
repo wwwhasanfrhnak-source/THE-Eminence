@@ -1,7 +1,9 @@
 """Splash Screen — صفحه لودینگ."""
 
 import tkinter as tk
-from pathlib import Path
+
+from electrocalc.ui.font_system import en
+from electrocalc.utils.paths import assets_dir
 
 
 class SplashScreen:
@@ -33,7 +35,7 @@ class SplashScreen:
             self.canvas.create_line(0, i, w, i, fill=color)
 
         self._img = None
-        icon_path = Path(__file__).resolve().parents[2] / "assets" / "icon.png"
+        icon_path = assets_dir() / "icon.png"
         if icon_path.exists():
             try:
                 from PIL import Image, ImageTk
@@ -44,19 +46,20 @@ class SplashScreen:
             except Exception:
                 self.canvas.create_text(w // 2, 110, text="⚡",
                                          fill="white",
-                                         font=("Segoe UI", 72))
+                                         font=("Segoe UI Emoji", 72))
         else:
             self.canvas.create_text(w // 2, 110, text="⚡",
                                      fill="white",
-                                     font=("Segoe UI", 72))
+                                     font=("Segoe UI Emoji", 72))
 
+        # نام برند و شعار انگلیسی با Inter نمایش داده می‌شوند.
         self.canvas.create_text(w // 2, 220, text="THE Eminence",
                                  fill="white",
-                                 font=("Segoe UI", 28, "bold"))
+                                 font=en(28, "bold"))
         self.canvas.create_text(w // 2, 255,
                                  text="Professional Electrical Calculator",
                                  fill="#e0e7ff",
-                                 font=("Segoe UI", 11))
+                                 font=en(11, "regular"))
 
         self.canvas.create_rectangle(80, 310, 420, 320,
                                        fill="#4c1d95", outline="")
@@ -65,7 +68,7 @@ class SplashScreen:
 
         self.loading_text = self.canvas.create_text(
             w // 2, 345, text="در حال بارگذاری...",
-            fill="#e0e7ff", font=("Segoe UI", 10))
+            fill="#e0e7ff", font=en(10, "regular"))
 
         self._progress = 0
         self.root.after(50, self._animate)

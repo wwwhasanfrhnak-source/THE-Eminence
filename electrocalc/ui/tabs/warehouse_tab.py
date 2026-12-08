@@ -6,58 +6,70 @@ from tkinter import ttk, messagebox, StringVar
 from pathlib import Path
 from datetime import datetime
 
+from electrocalc.ui.font_system import fa
 from electrocalc.config import constants as C
+from electrocalc.auth import security
 from electrocalc.core import warehouse as wh
 from electrocalc.core import projects as proj
+from electrocalc.ui.design_system import fit_dialog, icon_button, pill_button
+from electrocalc.ui.premium_components import (
+    KpiCard, PageHeader, SurfaceCard, harmonize_dialog, money_text,
+)
 from electrocalc.ui.scrollable_frame import ScrollableFrame
 
 
 class WarehouseTab(ScrollableFrame):
     def __init__(self, parent, app):
-        super().__init__(parent, padding=20)
+        super().__init__(parent, padding=18)
         self.app = app
+        self.palette = app.palette
+        self._kpi_cards = {}
         self.build_ui()
         self.refresh()
 
-    def _is_admin(self):
-        return (self.app.current_user
-                and self.app.current_user["role"] == "admin")
+    def _can(self, permission):
+        user = getattr(self.app, "current_user", None)
+        if not user:
+            return False
+        from electrocalc.auth import permissions as perms_module
+        return perms_module.has_permission(user, permission)
 
     def build_ui(self):
         parent = self.inner
+        palette = self.palette
 
-        # عنوان
-        ttk.Label(parent, text="🏭  انبار",
-                  font=C.FONT_TITLE,
-                  foreground=C.COLOR_HEADER_BG).pack(anchor="w", pady=(0, 6))
-        ttk.Label(parent,
-                  text="مدیریت موجودی، ورود و خروج کالا",
-                  font=C.FONT_BODY,
-                  foreground=C.COLOR_MUTED).pack(anchor="w", pady=(0, 15))
-
-        # آمار (کارت)
-        self.stats_frame = tk.Frame(parent, bg=C.COLOR_BG)
-        self.stats_frame.pack(fill="x", pady=(0, 15))
+        header = PageHeader(
+            parent, palette,
+            title="انبار",
+            subtitle="موجودی کالا، گردش ورود و خروج و هشدار کمبود",
+            eyebrow="مدیریت موجودی",
+        )
+        header.pack(fill="x", pady=(0, 14))
 
         # دکمه‌ها
-        bar = ttk.Frame(parent)
-        bar.pack(fill="x", pady=(0, 12))
+        bar = tk.Frame(header.actions, bg=palette["bg"])
+        bar.pack(fill="x", pady=(4, 0))
 
-        ttk.Button(bar, text="+ کالای جدید",
-                   command=self._new_item).pack(side="left")
-        ttk.Button(bar, text="✏️ ویرایش",
-                   command=self._edit_item).pack(side="left", padx=5)
-        ttk.Button(bar, text="📥 ورود کالا",
-                   command=lambda: self._transaction("in")).pack(side="left")
-        ttk.Button(bar, text="📤 خروج کالا",
-                   command=lambda: self._transaction("out")).pack(side="left", padx=5)
-        ttk.Button(bar, text="📋 تراکنش‌ها",
-                   command=self._show_transactions).pack(side="left")
-        if self._is_admin():
-            ttk.Button(bar, text="🗑 حذف",
-                       command=self._delete_item).pack(side="left", padx=5)
-        ttk.Button(bar, text="🔄 بروزرسانی",
-                   command=self.refresh).pack(side="left", padx=5)
+        if self._can("warehouse.create"):
+            icon_button(bar, "add", self._new_item).pack(side="left")
+        if self._can("warehouse.edit"):
+            icon_button(bar, "edit", self._edit_item).pack(side="left", padx=5)
+        if self._can("warehouse.stock_in"):
+            icon_button(bar, "stock_in",
+                        lambda: self._transaction("in")).pack(side="left")
+        if self._can("warehouse.stock_out"):
+            icon_button(bar, "stock_out",
+                        lambda: self._transaction("out")).pack(side="left", padx=5)
+        if self._can("warehouse.view"):
+            icon_button(bar, "view", self._show_transactions).pack(side="left")
+        if self._can("warehouse.delete"):
+            icon_button(bar, "delete", self._delete_item).pack(side="left", padx=5)
+        icon_button(bar, "refresh", self.refresh).pack(side="left", padx=5)
+
+        self.stats_frame = tk.Frame(parent, bg=palette["bg"])
+        self.stats_frame.pack(fill="x", pady=(0, 12))
+        for column in range(4):
+            self.stats_frame.columnconfigure(column, weight=1)
 
         # فیلترها
         filter_box = ttk.LabelFrame(parent, text="🔍 فیلتر", padding=10)
@@ -91,9 +103,16 @@ class WarehouseTab(ScrollableFrame):
                        command=self.refresh).pack(side="right", padx=(0, 15))
 
         # جدول
+        table_card = SurfaceCard(
+            parent, palette, title="موجودی انبار",
+            subtitle="ردیف‌های زرد و قرمز به‌ترتیب کمبود و اتمام موجودی هستند",
+        )
+        table_card.pack(fill="both", expand=True)
+        tree_parent = table_card.body
+
         cols = ("id", "name", "category", "quantity", "unit",
                 "min_qty", "purchase", "sale", "supplier", "value")
-        self.tree = ttk.Treeview(parent, columns=cols, show="headings", height=15)
+        self.tree = ttk.Treeview(tree_parent, columns=cols, show="headings", height=15)
 
         headers = {
             "id": "ID", "name": "نام کالا", "category": "دسته",
@@ -113,11 +132,19 @@ class WarehouseTab(ScrollableFrame):
                               anchor="w" if c in ("name", "category", "supplier")
                               else "center")
 
-        self.tree.pack(fill="both", expand=True)
+        tree_scroll = ttk.Scrollbar(tree_parent, orient="vertical",
+                                    command=self.tree.yview)
+        self.tree.configure(yscrollcommand=tree_scroll.set)
+        tree_scroll.pack(side="left", fill="y")
+        self.tree.pack(side="right", fill="both", expand=True)
 
         # رنگ‌بندی هشدار
-        self.tree.tag_configure("low", background="#fff3cd")
-        self.tree.tag_configure("out", background="#f8d7da")
+        self.tree.tag_configure(
+            "low", background=palette.get("warning_soft", "#fff3cd"),
+            foreground=palette.get("warning", C.COLOR_TEXT))
+        self.tree.tag_configure(
+            "out", background=palette.get("danger_soft", "#f8d7da"),
+            foreground=palette.get("danger", C.COLOR_DANGER))
 
         # دابل کلیک
         self.tree.bind("<Double-1>", lambda e: self._edit_item())
@@ -133,24 +160,23 @@ class WarehouseTab(ScrollableFrame):
         cards = [
             ("📦", "کالاها", stats["total_items"], C.COLOR_HEADER_BG),
             ("💰", "ارزش انبار",
-             f"{stats['total_value']:,.0f}", C.COLOR_SUCCESS),
+             money_text(stats['total_value']), C.COLOR_SUCCESS),
             ("⚠️", "کمبود", stats["low_stock"],
              C.COLOR_ACCENT if stats["low_stock"] else C.COLOR_MUTED),
             ("❌", "تمام‌شده", stats["out_of_stock"],
              C.COLOR_DANGER if stats["out_of_stock"] else C.COLOR_MUTED),
         ]
 
-        for icon, title, value, color in cards:
-            card = tk.Frame(self.stats_frame, bg=C.COLOR_TAB_BG,
-                             highlightbackground=color, highlightthickness=2)
-            card.pack(side="right", fill="both", expand=True, padx=4)
-
-            tk.Label(card, text=icon, font=("Segoe UI Emoji", 18),
-                     bg=C.COLOR_TAB_BG, fg=color).pack(pady=(10, 2))
-            tk.Label(card, text=str(value), font=("Segoe UI", 14, "bold"),
-                     bg=C.COLOR_TAB_BG, fg=C.COLOR_TEXT).pack()
-            tk.Label(card, text=title, font=C.FONT_SMALL,
-                     bg=C.COLOR_TAB_BG, fg=C.COLOR_MUTED).pack(pady=(0, 10))
+        palette = self.palette
+        colors = [palette["accent"], palette["success"],
+                  palette["warning"], palette["danger"]]
+        for column, ((icon, title, value, _color), accent) in enumerate(
+                zip(cards, colors)):
+            card = KpiCard(self.stats_frame, palette, title=title,
+                           value=str(value), caption="وضعیت فعلی",
+                           icon=icon, accent=accent, series=[0, 0])
+            card.grid(row=0, column=column, sticky="nsew",
+                      padx=(0 if column == 3 else 6, 0))
 
         # جدول
         for i in self.tree.get_children():
@@ -181,10 +207,10 @@ class WarehouseTab(ScrollableFrame):
                                        f"{qty:,.2f}",
                                        item["unit"] or "-",
                                        f"{min_qty:,.2f}",
-                                       f"{purchase:,.0f}",
-                                       f"{item['sale_price'] or 0:,.0f}",
+                                       money_text(purchase),
+                                       money_text(item['sale_price'] or 0),
                                        item["supplier"] or "-",
-                                       f"{value:,.0f}"),
+                                       money_text(value)),
                               tags=tags)
 
     # ========================================================
@@ -196,9 +222,15 @@ class WarehouseTab(ScrollableFrame):
         return int(s[0])
 
     def _new_item(self):
+        if not self._can("warehouse.create"):
+            messagebox.showerror("دسترسی", "مجوز ثبت کالا را ندارید.")
+            return
         ItemDialog(self.winfo_toplevel(), on_done=self.refresh)
 
     def _edit_item(self):
+        if not self._can("warehouse.edit"):
+            messagebox.showerror("دسترسی", "مجوز ویرایش کالا را ندارید.")
+            return
         item_id = self._selected_id()
         if not item_id:
             return
@@ -206,16 +238,28 @@ class WarehouseTab(ScrollableFrame):
                     item_id=item_id)
 
     def _delete_item(self):
+        if not self._can("warehouse.delete"):
+            messagebox.showerror("دسترسی", "مجوز حذف کالا را ندارید.")
+            return
         item_id = self._selected_id()
         if not item_id:
             return
         if not messagebox.askyesno("تأیید",
                                      "این کالا و همه تراکنش‌هاش حذف شوند؟"):
             return
-        wh.delete_item(item_id)
+        try:
+            wh.delete_item(item_id)
+        except ValueError as exc:
+            messagebox.showerror("خطا", str(exc), parent=self.winfo_toplevel())
+            return
         self.refresh()
 
     def _transaction(self, trans_type):
+        permission = ("warehouse.stock_in" if trans_type == "in"
+                      else "warehouse.stock_out")
+        if not self._can(permission):
+            messagebox.showerror("دسترسی", "مجوز ثبت این تراکنش را ندارید.")
+            return
         item_id = self._selected_id()
         if not item_id:
             return
@@ -228,6 +272,9 @@ class WarehouseTab(ScrollableFrame):
                                  if self.app.current_user else ""))
 
     def _show_transactions(self):
+        if not self._can("warehouse.view"):
+            messagebox.showerror("دسترسی", "مجوز مشاهده تراکنش‌ها را ندارید.")
+            return
         item_id = self._selected_id()
         if not item_id:
             return
@@ -247,11 +294,12 @@ class ItemDialog:
         self.item_id = item_id
         self.win = tk.Toplevel(parent)
         self.win.title("کالای جدید" if not item_id else "ویرایش کالا")
-        self.win.geometry("500x620")
+        fit_dialog(self.win, 500, 620, parent)
         self.win.configure(bg=C.COLOR_BG)
         self.win.transient(parent)
         self.win.grab_set()
         self._build_ui()
+        harmonize_dialog(self.win)
         if item_id:
             self._load()
 
@@ -364,9 +412,9 @@ class ItemDialog:
 
         btns = tk.Frame(self.win, bg=C.COLOR_BG)
         btns.pack(pady=20)
-        ttk.Button(btns, text="💾 ذخیره", command=self._save).pack(
+        pill_button(btns, "ذخیره", command=self._save).pack(
             side="left", padx=5, ipadx=20, ipady=4)
-        ttk.Button(btns, text="انصراف", command=self.win.destroy).pack(
+        pill_button(btns, "انصراف", command=self.win.destroy).pack(
             side="left", padx=5, ipadx=20, ipady=4)
 
     def _load(self):
@@ -427,11 +475,12 @@ class TransactionDialog:
         self.win = tk.Toplevel(parent)
         title = "📥 ورود کالا" if trans_type == "in" else "📤 خروج کالا"
         self.win.title(title)
-        self.win.geometry("480x520")
+        fit_dialog(self.win, 480, 520, parent)
         self.win.configure(bg=C.COLOR_BG)
         self.win.transient(parent)
         self.win.grab_set()
         self._build_ui()
+        harmonize_dialog(self.win)
 
     def _build_ui(self):
         icon = "📥" if self.trans_type == "in" else "📤"
@@ -442,7 +491,7 @@ class TransactionDialog:
                  fg=C.COLOR_HEADER_BG).pack(pady=(20, 5))
 
         tk.Label(self.win, text=self.item["name"],
-                 font=("Segoe UI", 12, "bold"),
+                 font=fa(12, "semibold"),
                  bg=C.COLOR_BG, fg=C.COLOR_ACCENT).pack()
 
         tk.Label(self.win,
@@ -505,9 +554,9 @@ class TransactionDialog:
 
         btns = tk.Frame(self.win, bg=C.COLOR_BG)
         btns.pack(pady=20)
-        ttk.Button(btns, text="✅ ثبت", command=self._save).pack(
+        pill_button(btns, "ذخیره", command=self._save).pack(
             side="left", padx=5, ipadx=20, ipady=4)
-        ttk.Button(btns, text="انصراف", command=self.win.destroy).pack(
+        pill_button(btns, "انصراف", command=self.win.destroy).pack(
             side="left", padx=5, ipadx=20, ipady=4)
 
     def _save(self):
@@ -562,6 +611,7 @@ class TransactionDialog:
                                 title=f"⚠️ کمبود انبار: {updated['name']}",
                                 message=f"موجودی الان: {updated['quantity']} {updated['unit']}",
                                 category="warning",
+                                permission="warehouse.edit",
                             )
                         except Exception:
                             pass
@@ -586,11 +636,12 @@ class TransactionsListDialog:
 
         self.win = tk.Toplevel(parent)
         self.win.title(f"تراکنش‌های {item['name']}")
-        self.win.geometry("800x500")
+        fit_dialog(self.win, 800, 500, parent)
         self.win.configure(bg=C.COLOR_BG)
         self.win.transient(parent)
         self.win.grab_set()
         self._build_ui()
+        harmonize_dialog(self.win)
 
     def _build_ui(self):
         tk.Label(self.win, text=f"📋  تراکنش‌های {self.item['name']}",
@@ -599,7 +650,8 @@ class TransactionsListDialog:
 
         cols = ("id", "date", "type", "qty", "price", "total",
                 "project", "supplier", "note")
-        tree = ttk.Treeview(self.win, columns=cols, show="headings", height=15)
+        tree = ttk.Treeview(self.win, columns=cols, show="headings", height=10)
+        self.tree = tree
 
         headers = {
             "id": "ID", "date": "تاریخ", "type": "نوع",
@@ -622,20 +674,54 @@ class TransactionsListDialog:
         tree.tag_configure("in", foreground=C.COLOR_SUCCESS)
         tree.tag_configure("out", foreground=C.COLOR_DANGER)
 
-        transactions = wh.list_transactions(item_id=self.item["id"])
+        self._load_rows()
 
-        for t in transactions:
+        btns = tk.Frame(self.win, bg=C.COLOR_BG)
+        btns.pack(pady=(0, 12))
+        if security.has("warehouse.manage"):
+            ttk.Button(btns, text="🗑 حذف تراکنش انتخاب‌شده",
+                       command=self._delete_selected).pack(side="right",
+                                                           padx=6, ipadx=10)
+        ttk.Button(btns, text="بستن",
+                   command=self.win.destroy).pack(side="right",
+                                                  padx=6, ipadx=20)
+
+    def _load_rows(self):
+        tree = self.tree
+        tree.delete(*tree.get_children())
+        for t in wh.list_transactions(item_id=self.item["id"]):
             t_type = "📥 ورود" if t["type"] == "in" else "📤 خروج"
             tree.insert("", "end", values=(
                 t["id"], t["trans_date"] or "-",
                 t_type,
                 f"{t['quantity']:,.2f}",
-                f"{t['unit_price'] or 0:,.0f}",
-                f"{t['total_price'] or 0:,.0f}",
+                money_text(t['unit_price'] or 0),
+                money_text(t['total_price'] or 0),
                 t["project_name"] or "-",
                 t["supplier"] or "-",
                 t["note"] or "-",
             ), tags=(t["type"],))
 
-        ttk.Button(self.win, text="بستن",
-                   command=self.win.destroy).pack(pady=10, ipadx=20)
+    def _delete_selected(self):
+        selection = self.tree.selection()
+        if not selection:
+            messagebox.showwarning(
+                "انتخاب نشده",
+                "برای حذف، ابتدا یک تراکنش را از جدول انتخاب کنید.",
+                parent=self.win)
+            return
+        trans_id = self.tree.item(selection[0], "values")[0]
+        if not messagebox.askyesno(
+                "حذف تراکنش",
+                f"تراکنش {trans_id} حذف شود؟ موجودی کالا به حالت قبل "
+                "برمی‌گردد.",
+                parent=self.win):
+            return
+        try:
+            wh.delete_transaction(int(trans_id))
+        except Exception as exc:
+            messagebox.showerror("خطا", str(exc), parent=self.win)
+            return
+        self._load_rows()
+        if self.on_done:
+            self.on_done()

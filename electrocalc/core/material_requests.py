@@ -1,6 +1,7 @@
 """درخواست مصالح — مهندس می‌سازه، مدیر تأیید می‌کنه، برای مشتری می‌ره."""
 
 from datetime import datetime
+from electrocalc.auth import security
 from electrocalc.data.database import get_connection
 
 
@@ -14,6 +15,7 @@ STATUS_FA = {
 
 def create_request(project_id, requester, title, description="",
                     items_text="", total_estimate=0, customer_name=""):
+    security.require("requests.create")
     if not title.strip():
         raise ValueError("عنوان درخواست الزامی است.")
     if not project_id:
@@ -34,6 +36,8 @@ def create_request(project_id, requester, title, description="",
         rid = cur.lastrowid
     finally:
         conn.close()
+    security.audit("create", "material_request", rid,
+                   f"ثبت درخواست {title.strip()}")
 
     # اعلان به مدیرها
     try:
@@ -42,6 +46,7 @@ def create_request(project_id, requester, title, description="",
             title="📋 درخواست مصالح جدید",
             message=f"{requester} برای پروژه درخواست «{title}» ثبت کرد",
             category="info",
+            permission="requests.approve",
         )
     except Exception:
         pass
@@ -50,6 +55,7 @@ def create_request(project_id, requester, title, description="",
 
 
 def list_requests(requester=None, status=None, project_id=None):
+    security.require("requests.view")
     conn = get_connection()
     cur = conn.cursor()
     query = """
@@ -76,6 +82,8 @@ def list_requests(requester=None, status=None, project_id=None):
 
 
 def get_request(rid):
+    security.require_any(("requests.view", "requests.approve",
+                          "requests.edit"))
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("""
@@ -91,6 +99,7 @@ def get_request(rid):
 
 def update_status(rid, new_status, admin_note="", approved_by=""):
     """تغییر وضعیت درخواست (فقط admin)."""
+    security.require("requests.approve")
     if new_status not in STATUS_FA:
         raise ValueError("وضعیت نامعتبر")
     conn = get_connection()
@@ -125,17 +134,25 @@ def update_status(rid, new_status, admin_note="", approved_by=""):
         except Exception:
             pass
 
+        security.audit(
+            "approve" if new_status in ("approved", "sent") else "reject",
+            "material_request", rid,
+            f"تغییر وضعیت درخواست به {STATUS_FA.get(new_status, new_status)}",
+        )
         return cur.rowcount > 0
     finally:
         conn.close()
 
 
 def delete_request(rid):
+    security.require("requests.delete")
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("DELETE FROM material_requests WHERE id = ?", (rid,))
     conn.commit()
     conn.close()
+    security.audit("delete", "material_request", rid,
+                   f"حذف درخواست {rid}")
 
 
 def count_pending():
@@ -153,6 +170,10 @@ def count_pending():
 
 def get_customers_list():
     """لیست مشتریان برای dropdown."""
+    security.require_any((
+        "requests.create", "requests.view", "requests.edit",
+        "projects.view", "customers.view",
+    ))
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("SELECT DISTINCT customer FROM projects WHERE customer IS NOT NULL AND customer != '' ORDER BY customer")

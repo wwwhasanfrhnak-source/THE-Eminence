@@ -3,24 +3,33 @@
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-import matplotlib
-matplotlib.use("TkAgg")
-import matplotlib.pyplot as plt
-from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
-
 from electrocalc.core import finance as fin
-from electrocalc.core import report_builder as rb
+from electrocalc.ui.font_system import fa
+from electrocalc.ui.design_system import icon_button
+from electrocalc.ui.labels import project_status_fa
+from electrocalc.ui.premium_components import (
+    ChartCanvas,
+    KpiCard,
+    PageHeader,
+    SurfaceCard,
+    SegmentedControl,
+    money_text,
+)
+from electrocalc.ui.scrollable_frame import ScrollableFrame
 
 
-class FinanceTab(tk.Frame):
+class FinanceTab(ScrollableFrame):
     def __init__(self, parent, app):
-        super().__init__(parent, bg="#f8fafc")
+        palette = app.palette
+        super().__init__(parent, padding=18, bg=palette["bg"])
         self.app = app
+        self.palette = palette
         self.current_user = dict(app.current_user) if app.current_user else {}
 
         self.period = "all"
         self.start_date = None
         self.end_date = None
+        self._kpi_cards = {}
 
         self._build_ui()
         self._refresh()
@@ -29,65 +38,77 @@ class FinanceTab(tk.Frame):
     # UI
     # ====================================================
     def _build_ui(self):
-        # هدر
-        header = tk.Frame(self, bg="#7c3aed", height=60)
-        header.pack(fill="x")
-        header.pack_propagate(False)
+        p = self.palette
+        host = self.inner
 
-        tk.Label(
-            header, text="💰  مالی پروژه‌ها",
-            bg="#7c3aed", fg="white",
-            font=("Segoe UI", 16, "bold"),
-        ).pack(side="right", padx=20, pady=15)
+        header = PageHeader(
+            host, p,
+            title="مالی پروژه‌ها",
+            subtitle="تصویر یکپارچه‌ی درآمد، هزینه و سود هر پروژه",
+            eyebrow="مرکز مالی",
+        )
+        header.pack(fill="x", pady=(0, 14))
 
-        # نوار فیلتر
-        filter_bar = tk.Frame(self, bg="#f8fafc")
-        filter_bar.pack(fill="x", padx=15, pady=10)
+        icon_button(
+            header.actions, "pdf", self._export_pdf,
+            bg="#ef4444", font=fa(10, "semibold"),
+            relief="flat", padx=12, pady=4,
+            size=(18, 18),
+        ).pack(side="left", padx=5)
 
-        tk.Label(filter_bar, text="بازه:", bg="#f8fafc",
-                 font=("Segoe UI", 10)).pack(side="right", padx=5)
+        icon_button(
+            header.actions, "excel", self._export_excel,
+            bg="#10b981", font=fa(10, "semibold"),
+            relief="flat", padx=12, pady=4,
+            size=(18, 18),
+        ).pack(side="left", padx=5)
 
         self.period_var = tk.StringVar(value="all")
-        for label, val in [("همه", "all"), ("امسال", "year"),
-                            ("ماه", "month"), ("هفته", "week"),
-                            ("امروز", "today")]:
-            tk.Radiobutton(
-                filter_bar, text=label, variable=self.period_var,
-                value=val, bg="#f8fafc", font=("Segoe UI", 10),
-                command=self._on_period_change,
-            ).pack(side="right", padx=3)
-
-        tk.Button(
-            filter_bar, text="📄 PDF", bg="#ef4444", fg="white",
-            font=("Segoe UI", 10, "bold"), relief="flat",
-            padx=15, pady=5, cursor="hand2",
-            command=self._export_pdf,
-        ).pack(side="left", padx=5)
-
-        tk.Button(
-            filter_bar, text="📊 Excel", bg="#10b981", fg="white",
-            font=("Segoe UI", 10, "bold"), relief="flat",
-            padx=15, pady=5, cursor="hand2",
-            command=self._export_excel,
-        ).pack(side="left", padx=5)
-
-        # KPI
-        self.kpi_frame = tk.Frame(self, bg="#f8fafc")
-        self.kpi_frame.pack(fill="x", padx=15, pady=5)
-
-        # جدول
-        table_frame = tk.LabelFrame(
-            self, text=" 📋 مالی هر پروژه ",
-            bg="#f8fafc", font=("Segoe UI", 11, "bold"),
-            fg="#7c3aed", padx=10, pady=10,
+        self.segments = SegmentedControl(
+            header.actions, p,
+            options=[("all", "همه"), ("year", "امسال"), ("month", "ماه"),
+                     ("week", "هفته"), ("today", "امروز")],
+            value="all",
+            command=self._select_period,
         )
-        table_frame.pack(fill="x", padx=15, pady=10)
+        self.segments.pack(side="left", padx=(4, 8))
 
-        cols = ("name", "status", "income", "expense", "profit", "margin")
-        self.tree = ttk.Treeview(table_frame, columns=cols,
-                                  show="headings", height=8)
+        kpi_grid = tk.Frame(host, bg=p["bg"])
+        kpi_grid.pack(fill="x", pady=(0, 14))
+        for column in range(4):
+            kpi_grid.columnconfigure(column, weight=1)
 
-        headers = {
+        cards = [
+            ("income", "درآمد کل", "💰", p["success"]),
+            ("expense", "هزینه کل", "🧾", p["danger"]),
+            ("profit", "سود", "📈", p["accent"]),
+            ("margin", "حاشیه سود", "%", p["info"]),
+        ]
+        for column, (key, title, icon, accent) in enumerate(cards):
+            card = KpiCard(kpi_grid, p, title=title, value="—",
+                           caption="در بازه انتخابی", icon=icon,
+                           accent=accent, series=[0, 0])
+            card.grid(row=0, column=column, sticky="nsew", padx=(0 if column == 3 else 6, 0))
+            self._kpi_cards[key] = card
+
+        table_card = SurfaceCard(
+            host, p, title="مالی هر پروژه",
+            subtitle="درآمد، هزینه، سود و حاشیه‌ی سود به تفکیک پروژه",
+            height=330,
+        )
+        table_card.pack(fill="x", pady=(0, 14))
+        self.empty_hint = tk.Label(
+            table_card.header_actions, text="", anchor="e",
+            bg=p["card"], fg=p["muted"],
+            font=(p.get("font_family", "Vazirmatn"), 8),
+        )
+        self.empty_hint.pack(side="left")
+
+        columns = ("name", "status", "income", "expense", "profit", "margin")
+        self.tree = ttk.Treeview(
+            table_card.body, columns=columns, show="headings", height=6,
+        )
+        headings = {
             "name": "پروژه",
             "status": "وضعیت",
             "income": "درآمد",
@@ -95,34 +116,48 @@ class FinanceTab(tk.Frame):
             "profit": "سود",
             "margin": "حاشیه",
         }
-        for col, txt in headers.items():
-            self.tree.heading(col, text=txt)
-            self.tree.column(col, anchor="center",
-                              width=200 if col == "name" else 110)
+        for col, text in headings.items():
+            self.tree.heading(col, text=text)
+            width = 190 if col == "name" else 112
+            self.tree.column(col, anchor="center", width=width,
+                             stretch=(col == "name"))
+        scroll = ttk.Scrollbar(table_card.body, orient="vertical",
+                               command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="left", fill="y")
+        self.tree.pack(side="right", fill="both", expand=True)
 
-        self.tree.pack(fill="x", side="right")
-        sb = ttk.Scrollbar(table_frame, orient="vertical",
-                            command=self.tree.yview)
-        sb.pack(side="left", fill="y")
-        self.tree.configure(yscrollcommand=sb.set)
+        chart_row = tk.Frame(host, bg=p["bg"])
+        chart_row.pack(fill="x")
+        chart_row.columnconfigure(0, weight=1)
+        chart_row.columnconfigure(1, weight=1)
+        chart_row.rowconfigure(0, weight=1)
 
-        # نمودارها
-        chart_frame = tk.Frame(self, bg="#f8fafc")
-        chart_frame.pack(fill="both", expand=True, padx=15, pady=10)
+        compare_card = SurfaceCard(
+            chart_row, p, title="درآمد در برابر هزینه",
+            subtitle="شش پروژه‌ی نخست بازه", height=320,
+        )
+        compare_card.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
+        self.compare_chart = ChartCanvas(compare_card.body, p, kind="bar",
+                                         height=250, value_formatter=money_text)
+        self.compare_chart.pack(fill="both", expand=True)
 
-        self.chart_right = tk.Frame(chart_frame, bg="white",
-                                      relief="solid", bd=1)
-        self.chart_right.pack(side="right", fill="both",
-                               expand=True, padx=5)
-
-        self.chart_left = tk.Frame(chart_frame, bg="white",
-                                     relief="solid", bd=1)
-        self.chart_left.pack(side="left", fill="both",
-                              expand=True, padx=5)
+        share_card = SurfaceCard(
+            chart_row, p, title="سهم سود پروژه‌ها",
+            subtitle="ترکیب سودآوری در بازه", height=320,
+        )
+        share_card.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+        self.share_chart = ChartCanvas(share_card.body, p, kind="donut",
+                                       height=250, value_formatter=money_text)
+        self.share_chart.pack(fill="both", expand=True)
 
     # ====================================================
     def refresh(self):
         self._refresh()
+
+    def _select_period(self, key):
+        self.period_var.set(key)
+        self._on_period_change()
 
     def _on_period_change(self):
         self.period = self.period_var.get()
@@ -132,124 +167,84 @@ class FinanceTab(tk.Frame):
 
     # ====================================================
     def _refresh(self):
+        projects = fin.get_projects_finance(
+            self.period, self.start_date, self.end_date)
         self._refresh_kpi()
-        self._refresh_table()
-        self._refresh_charts()
+        self._refresh_table(projects)
+        self._refresh_charts(projects)
 
     def _refresh_kpi(self):
-        for w in self.kpi_frame.winfo_children():
-            w.destroy()
-
         kpi = fin.get_kpi(self.period, self.start_date, self.end_date)
+        projects = fin.get_projects_finance(
+            self.period, self.start_date, self.end_date)
+        incomes = [p["income"] for p in projects] or [0, 0]
+        expenses = [p["expense"] for p in projects] or [0, 0]
+        profits = [p["profit"] for p in projects] or [0, 0]
+        margins = [p["margin"] for p in projects] or [0, 0]
 
-        cards = [
-            ("💰", "درآمد کل", f"{kpi['income']:,.0f}", "#10b981"),
-            ("💸", "هزینه کل", f"{kpi['expense']:,.0f}", "#ef4444"),
-            ("📈", "سود", f"{kpi['profit']:,.0f}", "#7c3aed"),
-            ("📊", "حاشیه سود", f"{kpi['margin']:.1f}%", "#06b6d4"),
-        ]
+        self._kpi_cards["income"].set_value(
+            money_text(kpi["income"]), "کل درآمد بازه", incomes)
+        self._kpi_cards["expense"].set_value(
+            money_text(kpi["expense"]), "کل هزینه بازه", expenses)
+        self._kpi_cards["profit"].set_value(
+            money_text(kpi["profit"]), "سود خالص", profits)
+        self._kpi_cards["margin"].set_value(
+            f"{kpi['margin']:.1f}%", "نسبت سود به درآمد", margins)
 
-        for icon, title, value, color in cards:
-            card = tk.Frame(self.kpi_frame, bg="white",
-                             relief="solid", bd=1)
-            card.pack(side="right", fill="both", expand=True,
-                       padx=5, pady=5)
-
-            tk.Label(card, text=icon, bg="white",
-                     font=("Segoe UI", 22)).pack(pady=(10, 0))
-            tk.Label(card, text=value, bg="white", fg=color,
-                     font=("Segoe UI", 14, "bold")).pack()
-            tk.Label(card, text=title, bg="white", fg="#6b7280",
-                     font=("Segoe UI", 10)).pack(pady=(0, 10))
-
-    def _refresh_table(self):
+    def _refresh_table(self, projects):
         for item in self.tree.get_children():
             self.tree.delete(item)
 
-        projects = fin.get_projects_finance(
-            self.period, self.start_date, self.end_date)
-
-        for p in projects:
-            status_fa = {
-                "in_progress": "در جریان",
-                "completed": "تمام‌شده",
-                "cancelled": "لغو‌شده",
-            }.get(p["status"], p["status"])
-
+        for project in projects:
+            status_fa = project_status_fa(project["status"])
             self.tree.insert("", "end", values=(
-                p["name"],
+                project["name"],
                 status_fa,
-                f"{p['income']:,.0f}",
-                f"{p['expense']:,.0f}",
-                f"{p['profit']:,.0f}",
-                f"{p['margin']:.1f}%",
+                money_text(project['income']),
+                money_text(project['expense']),
+                money_text(project['profit']),
+                f"{project['margin']:.1f}%",
             ))
 
-    def _refresh_charts(self):
-        for w in self.chart_left.winfo_children():
-            w.destroy()
-        for w in self.chart_right.winfo_children():
-            w.destroy()
+        self.empty_hint.configure(
+            text="" if projects else "در این بازه هنوز پروژه‌ای ثبت نشده است."
+        )
 
-        fp = rb._get_fa_font()
+    def _refresh_charts(self, projects):
+        if not projects:
+            self.compare_chart.set_series([], [], animate=False)
+            self.share_chart.set_donut([], animate=False)
+            return
 
-        projects = fin.get_projects_finance(
-            self.period, self.start_date, self.end_date)
+        top = projects[:6]
+        short_names = [
+            (project["name"][:12] + "…") if len(project["name"]) > 12
+            else project["name"]
+            for project in top
+        ]
+        incomes = [project["income"] for project in top]
+        expenses = [project["expense"] for project in top]
+        self.compare_chart.set_series(
+            short_names,
+            [
+                {"name": "درآمد", "values": incomes,
+                 "color": self.palette["success"]},
+                {"name": "هزینه", "values": expenses,
+                 "color": self.palette["danger"]},
+            ],
+            unit="تومان",
+        )
 
-        # چپ: میلهای — درآمد vs هزینه
-        if projects:
-            fig1, ax1 = plt.subplots(figsize=(4.5, 3), facecolor="white")
-            names = [p["name"][:12] for p in projects[:6]]
-            incomes = [p["income"] for p in projects[:6]]
-            expenses = [p["expense"] for p in projects[:6]]
-
-            x = list(range(len(names)))
-            w = 0.35
-            ax1.bar([i - w/2 for i in x], incomes, w,
-                     label="درآمد", color="#10b981", edgecolor="white")
-            ax1.bar([i + w/2 for i in x], expenses, w,
-                     label="هزینه", color="#ef4444", edgecolor="white")
-            ax1.set_xticks(x)
-            ax1.set_xticklabels(names, fontsize=8)
-            for lbl in ax1.get_xticklabels():
-                lbl.set_fontproperties(fp)
-            ax1.set_yticks([])
-            for s in ["top", "right", "left"]:
-                ax1.spines[s].set_visible(False)
-            leg = ax1.legend(prop=fp, fontsize=8)
-            ax1.set_title("درآمد vs هزینه", fontsize=10, fontproperties=fp)
-            fig1.tight_layout()
-
-            canvas1 = FigureCanvasTkAgg(fig1, master=self.chart_left)
-            canvas1.draw()
-            canvas1.get_tk_widget().pack(fill="both", expand=True)
-
-        # راست: پای — سهم سود
-        pie_data = [(p["name"][:12], p["profit"]) for p in projects[:6]
-                    if p["profit"] > 0]
-        if pie_data:
-            fig2, ax2 = plt.subplots(figsize=(4.5, 3), facecolor="white")
-            labels = [d[0] for d in pie_data]
-            values = [d[1] for d in pie_data]
-            palette = ["#7c3aed", "#06b6d4", "#10b981",
-                       "#f59e0b", "#ef4444", "#ec4899"]
-
-            wedges, texts, autotexts = ax2.pie(
-                values, labels=labels, colors=palette[:len(values)],
-                autopct="%1.1f%%", startangle=90,
-                textprops={"fontsize": 8, "fontproperties": fp},
-                wedgeprops={"edgecolor": "white", "linewidth": 2},
-            )
-            for at in autotexts:
-                at.set_color("white")
-                at.set_fontweight("bold")
-                at.set_fontproperties(fp)
-            ax2.set_title("سهم سود پروژه‌ها", fontsize=10, fontproperties=fp)
-            fig2.tight_layout()
-
-            canvas2 = FigureCanvasTkAgg(fig2, master=self.chart_right)
-            canvas2.draw()
-            canvas2.get_tk_widget().pack(fill="both", expand=True)
+        shares = [
+            (project["name"][:16], project["profit"])
+            for project in projects[:6] if project["profit"] > 0
+        ]
+        total_profit = sum(value for _, value in shares)
+        self.share_chart.set_donut(
+            shares, center_label="سود کل", unit="تومان",
+        )
+        if total_profit:
+            self.share_chart.center_label = "سود کل"
 
     # ====================================================
     def _export_pdf(self):

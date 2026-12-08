@@ -9,6 +9,8 @@ from datetime import datetime
 from electrocalc.config import constants as C
 from electrocalc.core import reports as rp
 from electrocalc.core import projects as proj
+from electrocalc.ui.design_system import fit_dialog, icon_button, pill_button
+from electrocalc.ui.premium_components import PageHeader, harmonize_dialog
 from electrocalc.ui.scrollable_frame import ScrollableFrame
 
 
@@ -19,42 +21,42 @@ class ReportsTab(ScrollableFrame):
         self.build_ui()
         self.refresh()
 
-    def _is_admin(self):
-        return (self.app.current_user
-                and self.app.current_user["role"] == "admin")
+    def _can_see_all(self):
+        return self._can("reports.approve")
+
+    def _can(self, permission):
+        if not self.app.current_user:
+            return False
+        from electrocalc.auth import permissions as perms_module
+        return perms_module.has_permission(self.app.current_user, permission)
 
     def build_ui(self):
         parent = self.inner
 
-        ttk.Label(parent, text="📝  گزارش‌ها", font=C.FONT_TITLE,
-                  foreground=C.COLOR_HEADER_BG).pack(anchor="w", pady=(0, 6))
-        ttk.Label(parent, text="ثبت و مدیریت گزارش‌های کار روزانه",
-                  font=C.FONT_BODY, foreground=C.COLOR_MUTED).pack(anchor="w", pady=(0, 15))
+        header = PageHeader(parent, self.app.palette, title="گزارش‌ها",
+                            subtitle="ثبت و مدیریت گزارش‌های کار روزانه", eyebrow="مستندسازی")
+        header.pack(fill="x", pady=(0, 14))
 
         toolbar = ttk.Frame(parent)
         toolbar.pack(fill="x", pady=(0, 15))
 
-        ttk.Button(toolbar, text="+ گزارش جدید",
-                   command=self._new).pack(side="left")
-        ttk.Button(toolbar, text="✏️ ویرایش",
-                   command=self._edit).pack(side="left", padx=5)
-        ttk.Button(toolbar, text="🗑 حذف",
-                   command=self._delete).pack(side="left")
+        if self._can("reports.create"):
+            icon_button(toolbar, "add", self._new).pack(side="left")
+        if self._can("reports.edit"):
+            icon_button(toolbar, "edit", self._edit).pack(side="left", padx=5)
+        if self._can("reports.delete"):
+            icon_button(toolbar, "delete", self._delete).pack(side="left")
 
-        if self._is_admin():
-            ttk.Button(toolbar, text="✅ تأیید",
-                       command=self._approve).pack(side="left", padx=5)
-            ttk.Button(toolbar, text="❌ رد",
-                       command=self._reject).pack(side="left")
+        if self._can("reports.approve"):
+            icon_button(toolbar, "approve", self._approve).pack(side="left", padx=5)
+            icon_button(toolbar, "reject", self._reject).pack(side="left")
 
-        ttk.Button(toolbar, text="🔄 بروزرسانی",
-                   command=self.refresh).pack(side="left", padx=5)
+        icon_button(toolbar, "refresh", self.refresh).pack(side="left", padx=5)
 
         # ⭐ دکمه‌های خروجی
-        ttk.Button(toolbar, text="📊 Excel",
-                   command=self.export_excel).pack(side="left", padx=5)
-        ttk.Button(toolbar, text="📄 PDF",
-                   command=self.export_pdf).pack(side="left")
+        if self._can("reports.export"):
+            icon_button(toolbar, "excel", self.export_excel).pack(side="left", padx=5)
+            icon_button(toolbar, "pdf", self.export_pdf).pack(side="left")
 
         # جستجو + فیلتر وضعیت
         search_frame = ttk.Frame(parent)
@@ -110,7 +112,7 @@ class ReportsTab(ScrollableFrame):
                 break
 
         author_filter = None
-        if not self._is_admin() and self.app.current_user:
+        if not self._can_see_all() and self.app.current_user:
             author_filter = self.app.current_user["username"]
 
         for r in rp.list_reports(search, author_filter, status_filter):
@@ -128,6 +130,9 @@ class ReportsTab(ScrollableFrame):
         return int(self.tree.item(sel[0], "values")[0])
 
     def _new(self):
+        if not self._can("reports.create"):
+            messagebox.showerror("دسترسی", "مجوز ثبت گزارش را ندارید.")
+            return
         if not proj.list_projects():
             messagebox.showwarning("هشدار",
                                    "اول باید حداقل یک پروژه بسازید.")
@@ -137,21 +142,24 @@ class ReportsTab(ScrollableFrame):
                              if self.app.current_user else ""))
 
     def _edit(self):
+        if not self._can("reports.edit"):
+            messagebox.showerror("دسترسی", "مجوز ویرایش گزارش را ندارید.")
+            return
         rid = self._selected_id()
         if not rid:
             return
         r = rp.get_report(rid)
-        if r and not self._is_admin() and r["author"] != (self.app.current_user or {}).get("username"):
+        if r and not self._can_see_all() and r["author"] != (self.app.current_user or {}).get("username"):
             messagebox.showerror("خطا", "فقط می‌توانید گزارش‌های خودتان را ویرایش کنید.")
             return
         ReportDialog(self.winfo_toplevel(), on_done=self.refresh, report_id=rid)
 
     def _delete(self):
+        if not self._can("reports.delete"):
+            messagebox.showerror("دسترسی", "مجوز حذف گزارش را ندارید.")
+            return
         rid = self._selected_id()
         if not rid:
-            return
-        if not self._is_admin():
-            messagebox.showerror("خطا", "فقط مدیر می‌تواند حذف کند.")
             return
         if not messagebox.askyesno("تأیید", "این گزارش حذف شود؟"):
             return
@@ -159,6 +167,9 @@ class ReportsTab(ScrollableFrame):
         self.refresh()
 
     def _approve(self):
+        if not self._can("reports.approve"):
+            messagebox.showerror("دسترسی", "مجوز تأیید گزارش را ندارید.")
+            return
         rid = self._selected_id()
         if not rid:
             return
@@ -168,6 +179,9 @@ class ReportsTab(ScrollableFrame):
         self.refresh()
 
     def _reject(self):
+        if not self._can("reports.approve"):
+            messagebox.showerror("دسترسی", "مجوز رد گزارش را ندارید.")
+            return
         rid = self._selected_id()
         if not rid:
             return
@@ -198,6 +212,9 @@ class ReportsTab(ScrollableFrame):
         return headers, rows
 
     def export_excel(self):
+        if not self._can("reports.export"):
+            messagebox.showerror("دسترسی", "مجوز خروجی گزارش را ندارید.")
+            return
         try:
             from electrocalc.core import export
 
@@ -223,6 +240,9 @@ class ReportsTab(ScrollableFrame):
     # خروجی PDF
     # ========================================================
     def export_pdf(self):
+        if not self._can("reports.export"):
+            messagebox.showerror("دسترسی", "مجوز خروجی گزارش را ندارید.")
+            return
         try:
             from electrocalc.core import export
 
@@ -256,11 +276,12 @@ class ReportDialog:
 
         self.win = tk.Toplevel(parent)
         self.win.title("گزارش جدید" if not report_id else "ویرایش گزارش")
-        self.win.geometry("520x600")
+        fit_dialog(self.win, 520, 600, parent)
         self.win.configure(bg=C.COLOR_BG)
         self.win.transient(parent)
         self.win.grab_set()
         self._build_ui()
+        harmonize_dialog(self.win)
         if report_id:
             self._load()
 
@@ -324,9 +345,9 @@ class ReportDialog:
 
         btns = tk.Frame(self.win, bg=C.COLOR_BG)
         btns.pack(pady=20)
-        ttk.Button(btns, text="ذخیره", command=self._save).pack(
+        pill_button(btns, "ذخیره", command=self._save).pack(
             side="left", padx=5, ipadx=20, ipady=4)
-        ttk.Button(btns, text="انصراف", command=self.win.destroy).pack(
+        pill_button(btns, "انصراف", command=self.win.destroy).pack(
             side="left", padx=5, ipadx=20, ipady=4)
 
     def _load(self):

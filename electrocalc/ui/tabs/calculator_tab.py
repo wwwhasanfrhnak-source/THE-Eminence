@@ -3,6 +3,7 @@
 import tkinter as tk
 from tkinter import ttk
 
+from electrocalc.ui.font_system import fa, mono
 from electrocalc.config import constants as C
 
 
@@ -44,8 +45,8 @@ class CalculatorTab(ttk.Frame):
 
         # عنوان منو
         tk.Label(menu, text="🧮  محاسبات برق",
-                 font=("Segoe UI", 13, "bold"),
-                 bg=p["sidebar"], fg=p["h_start"],
+                 font=fa(13, "bold"),
+                 bg=p["sidebar"], fg=p["accent"],
                  pady=15).pack(fill="x")
 
         tk.Frame(menu, bg=p["border"], height=1).pack(fill="x", padx=10)
@@ -54,7 +55,7 @@ class CalculatorTab(ttk.Frame):
         for idx, (icon, label, _, _) in enumerate(CALCULATIONS):
             btn = tk.Label(
                 menu, text=f"{label}   {icon}",
-                font=("Segoe UI", 11),
+                font=fa(11, "semibold"),
                 bg=p["sidebar"], fg=p["muted"],
                 anchor="e", padx=18, pady=14, cursor="hand2",
             )
@@ -69,7 +70,7 @@ class CalculatorTab(ttk.Frame):
             fill="x", padx=10, side="bottom", pady=15)
 
         tk.Label(menu, text="💡 محاسبه رو انتخاب کن",
-                 font=("Segoe UI", 8),
+                 font=fa(8, "regular"),
                  bg=p["sidebar"], fg=p["muted"],
                  pady=10).pack(side="bottom", fill="x")
 
@@ -111,7 +112,7 @@ class CalculatorTab(ttk.Frame):
                 self._pages[self._current_idx].pack_forget()
                 self._buttons[self._current_idx].config(
                     bg=p["sidebar"], fg=p["muted"],
-                    font=("Segoe UI", 11),
+                    font=fa(11, "semibold"),
                 )
             except Exception:
                 pass
@@ -120,8 +121,8 @@ class CalculatorTab(ttk.Frame):
         try:
             self._pages[idx].pack(fill="both", expand=True)
             self._buttons[idx].config(
-                bg=p["card"], fg=p["h_start"],
-                font=("Segoe UI", 11, "bold"),
+                bg=p["card"], fg=p["accent"],
+                font=fa(11, "semibold"),
             )
             self._current_idx = idx
         except Exception:
@@ -131,10 +132,10 @@ class CalculatorTab(ttk.Frame):
         p = self.palette
         frame = tk.Frame(self._content, bg=p["bg"], padx=20, pady=20)
         tk.Label(frame, text=f"⚠️ {title}",
-                 font=("Segoe UI", 14, "bold"),
+                 font=fa(14, "bold"),
                  bg=p["bg"], fg=p["danger"],
                  anchor="e").pack(anchor="e")
-        tk.Label(frame, text=error, font=("Consolas", 9),
+        tk.Label(frame, text=error, font=mono(9, "regular"),
                  bg=p["bg"], fg=p["muted"],
                  wraplength=600, justify="right",
                  anchor="e").pack(anchor="e", pady=20)

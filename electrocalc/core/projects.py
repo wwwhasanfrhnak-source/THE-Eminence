@@ -1,6 +1,7 @@
 """منطق مدیریت پروژه‌ها + اعضای پروژه."""
 
 from datetime import datetime
+from electrocalc.auth import security
 from electrocalc.data.database import get_connection
 
 
@@ -17,6 +18,7 @@ STATUS_FA = {
 def create_project(name, customer="", address="", description="",
                    status="in_progress", start_date="", end_date="",
                    created_by=""):
+    security.require("projects.create")
     if not name.strip():
         raise ValueError("نام پروژه الزامی است.")
     conn = get_connection()
@@ -30,13 +32,17 @@ def create_project(name, customer="", address="", description="",
         """, (name.strip(), customer, address, description, status,
               start_date, end_date, created_by, datetime.now().isoformat()))
         conn.commit()
-        return cur.lastrowid
+        pid = cur.lastrowid
+        security.audit("create", "project", pid,
+                       f"ایجاد پروژه {name.strip()}")
+        return pid
     finally:
         conn.close()
 
 
 def list_projects(search=""):
     """همه پروژه‌ها (برای admin)."""
+    security.require("projects.view")
     conn = get_connection()
     cur = conn.cursor()
     if search:
@@ -54,6 +60,7 @@ def list_projects(search=""):
 
 def list_projects_for_user(username, search=""):
     """پروژه‌هایی که کاربر ساخته یا عضوشه."""
+    security.require("projects.view")
     conn = get_connection()
     cur = conn.cursor()
     query = """
@@ -73,6 +80,7 @@ def list_projects_for_user(username, search=""):
 
 
 def get_project(pid):
+    security.require("projects.view")
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("SELECT * FROM projects WHERE id = ?", (pid,))
@@ -83,6 +91,7 @@ def get_project(pid):
 
 def update_project(pid, name, customer="", address="", description="",
                    status="in_progress", start_date="", end_date=""):
+    security.require("projects.edit")
     if not name.strip():
         raise ValueError("نام پروژه الزامی است.")
     conn = get_connection()
@@ -96,19 +105,27 @@ def update_project(pid, name, customer="", address="", description="",
         """, (name.strip(), customer, address, description, status,
               start_date, end_date, pid))
         conn.commit()
-        return cur.rowcount > 0
+        changed = cur.rowcount > 0
+        if changed:
+            security.audit("update", "project", pid,
+                           f"ویرایش پروژه {name.strip()}")
+        return changed
     finally:
         conn.close()
 
 
 def delete_project(pid):
+    security.require("projects.delete")
     conn = get_connection()
     cur = conn.cursor()
     try:
         cur.execute("DELETE FROM project_members WHERE project_id = ?", (pid,))
         cur.execute("DELETE FROM projects WHERE id = ?", (pid,))
         conn.commit()
-        return cur.rowcount > 0
+        changed = cur.rowcount > 0
+        if changed:
+            security.audit("delete", "project", pid, f"حذف پروژه {pid}")
+        return changed
     finally:
         conn.close()
 
@@ -116,6 +133,7 @@ def delete_project(pid):
 # ==================== اعضای پروژه ====================
 def get_members(project_id):
     """لیست usernames اعضای یه پروژه."""
+    security.require("projects.view")
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("""
@@ -130,6 +148,7 @@ def get_members(project_id):
 
 def set_members(project_id, usernames):
     """جایگزین کل اعضا."""
+    security.require("projects.members")
     conn = get_connection()
     cur = conn.cursor()
     try:
@@ -141,11 +160,14 @@ def set_members(project_id, usernames):
                 VALUES (?, ?, ?)
             """, (project_id, u, datetime.now().isoformat()))
         conn.commit()
+        security.audit("update", "project", project_id,
+                       "به‌روزرسانی اعضای پروژه")
     finally:
         conn.close()
 
 
 def add_member(project_id, username):
+    security.require("projects.members")
     conn = get_connection()
     cur = conn.cursor()
     try:
@@ -154,11 +176,14 @@ def add_member(project_id, username):
             (project_id, username, added_at) VALUES (?, ?, ?)
         """, (project_id, username, datetime.now().isoformat()))
         conn.commit()
+        security.audit("update", "project", project_id,
+                       f"افزودن عضو {username}")
     finally:
         conn.close()
 
 
 def remove_member(project_id, username):
+    security.require("projects.members")
     conn = get_connection()
     cur = conn.cursor()
     try:
@@ -167,11 +192,14 @@ def remove_member(project_id, username):
             WHERE project_id = ? AND username = ?
         """, (project_id, username))
         conn.commit()
+        security.audit("update", "project", project_id,
+                       f"حذف عضو {username}")
     finally:
         conn.close()
 
 
 def count_members(project_id):
+    security.require("projects.view")
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("SELECT COUNT(*) AS c FROM project_members WHERE project_id = ?",
@@ -183,6 +211,7 @@ def count_members(project_id):
 
 def get_active_users():
     """لیست کاربران فعال برای انتخاب اعضا."""
+    security.require("projects.view")
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("""

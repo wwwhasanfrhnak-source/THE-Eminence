@@ -2,12 +2,23 @@
 
 import logging
 import sys
-from pathlib import Path
 
-# پوشه لاگ در ریشه پروژه
-LOG_DIR = Path(__file__).resolve().parents[2] / "logs"
-LOG_DIR.mkdir(exist_ok=True)
+from electrocalc.utils.paths import logs_dir
+
+LOG_DIR = logs_dir()
 LOG_FILE = LOG_DIR / "electrocalc.log"
+
+
+def _console_stream():
+    """جریان کنسول با تحمل خطای کدگذاری (کنسول ویندوز cp1256)."""
+    stream = sys.stdout
+    if stream is None:  # حالت windowed بدون کنسول
+        return None
+    try:
+        stream.reconfigure(errors="replace")
+    except (AttributeError, OSError, ValueError):
+        pass
+    return stream
 
 
 def setup_logger() -> logging.Logger:
@@ -30,10 +41,12 @@ def setup_logger() -> logging.Logger:
     logger.addHandler(fh)
 
     # کنسول
-    ch = logging.StreamHandler(sys.stdout)
-    ch.setLevel(logging.INFO)
-    ch.setFormatter(formatter)
-    logger.addHandler(ch)
+    stream = _console_stream()
+    if stream is not None:
+        ch = logging.StreamHandler(stream)
+        ch.setLevel(logging.INFO)
+        ch.setFormatter(formatter)
+        logger.addHandler(ch)
 
     return logger
 

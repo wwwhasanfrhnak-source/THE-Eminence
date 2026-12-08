@@ -1,7 +1,23 @@
-"""ElectroCalc — Android entry point (KivyMD, Persian RTL, light theme)."""
-
+import sys
 import threading
+from contextlib import closing
 from pathlib import Path
+
+APP_DIR = Path(__file__).resolve().parent
+PARENT_DIR = APP_DIR.parent
+# Desktop checkout: mobile_app/../electrocalc.  Android/Buildozer staging:
+# the shared package is copied next to main.py (stage/electrocalc).
+ELECTRO_DIR = APP_DIR / "electrocalc"
+if not ELECTRO_DIR.is_dir():
+    ELECTRO_DIR = PARENT_DIR / "electrocalc"
+
+if str(ELECTRO_DIR) not in sys.path:
+    sys.path.insert(0, str(ELECTRO_DIR))
+if str(PARENT_DIR) not in sys.path:
+    sys.path.insert(0, str(PARENT_DIR))
+if str(APP_DIR) in sys.path:
+    sys.path.remove(str(APP_DIR))
+sys.path.insert(0, str(APP_DIR))
 
 from kivy.clock import Clock
 from kivy.core.text import LabelBase
@@ -22,7 +38,11 @@ from auth import (
     password_change_required,
     set_local_password,
 )
-from database import initialize_database
+from database import get_connection, initialize_database
+from core.settings import DARK_THEMES, THEMES, get_all_settings
+from core.settings import get_setting, set_setting
+from core.zoom import ZoomViewport, clamp_zoom
+from electrocalc.core.zoom import DEFAULT_ZOOM, zoom_setting_key
 from rtl import rtl
 from views.dashboard_screen import DashboardScreen
 from views.login_screen import LoginScreen
@@ -65,6 +85,7 @@ class ElectroCalcApp(MDApp):
         self.current_server = ""
         self.current_token = ""
         self.online = False
+        self.zoom_scale = DEFAULT_ZOOM
         try:
             Window.softinput_mode = "below_target"
         except Exception:
@@ -91,11 +112,69 @@ class ElectroCalcApp(MDApp):
                 )
 
         initialize_database()
+        with closing(get_connection()) as connection:
+            theme_key = get_all_settings(connection).get("app_theme", "light")
+        theme = THEMES.get(theme_key, THEMES["light"])
+        self.colors.update(theme)
+        self.theme_key = theme_key if theme_key in THEMES else "light"
+        self.theme_cls.theme_style = (
+            "Dark" if self.theme_key in DARK_THEMES else "Light"
+        )
 
         manager = MDScreenManager()
         manager.add_widget(LoginScreen(name="login"))
         manager.add_widget(DashboardScreen(name="dashboard"))
-        return manager
+        self.screen_manager = manager
+        self.zoom_viewport = ZoomViewport(
+            manager,
+            on_zoom=self.set_zoom,
+            background_color=self.colors.get("bg"),
+        )
+        return self.zoom_viewport
+
+    def apply_theme(self, theme_key: str) -> None:
+        if theme_key not in THEMES:
+            raise ValueError("پوسته انتخاب‌شده معتبر نیست.")
+
+        old_colors = self.colors
+        new_colors = dict(COLORS)
+        new_colors.update(THEMES[theme_key])
+        replacements = {
+            tuple(old_colors[key]): tuple(new_colors[key])
+            for key in ("bg", "card", "accent", "accent_soft", "text", "muted", "border", "success", "danger", "warning")
+            if key in old_colors and key in new_colors
+        }
+        self.colors = new_colors
+        self.theme_key = theme_key
+        self.theme_cls.theme_style = (
+            "Dark" if theme_key in DARK_THEMES else "Light"
+        )
+
+        if self.root is None:
+            return
+        self.zoom_viewport.set_background_color(new_colors["bg"])
+        color_properties = (
+            "md_bg_color",
+            "text_color",
+            "specific_text_color",
+            "line_color",
+            "line_color_focus",
+            "indicator_color",
+            "background_color",
+            "panel_color",
+            "selected_color_background",
+        )
+        for widget in self.root.walk():
+            if hasattr(widget, "colors"):
+                widget.colors = dict(new_colors)
+            for property_name in color_properties:
+                if not hasattr(widget, property_name):
+                    continue
+                value = getattr(widget, property_name)
+                if isinstance(value, (tuple, list)) and len(value) == 4:
+                    replacement = replacements.get(tuple(value))
+                    if replacement is not None:
+                        setattr(widget, property_name, replacement)
 
     # ------------------------------------------------------------------
     # Authentication
@@ -342,7 +421,7 @@ class ElectroCalcApp(MDApp):
             cache_online_profile(user, permissions)
         except Exception:
             pass
-        dashboard = self.root.get_screen("dashboard")
+        dashboard = self.screen_manager.get_screen("dashboard")
         dashboard.set_user(user, self.current_permissions)
         dashboard.refresh_panels()
 
@@ -353,8 +432,9 @@ class ElectroCalcApp(MDApp):
         self.current_token = ""
         self.online = False
         api.clear_session()
-        self.root.current = "login"
-        login = self.root.get_screen("login")
+        self.set_zoom(DEFAULT_ZOOM, persist=False)
+        self.screen_manager.current = "login"
+        login = self.screen_manager.get_screen("login")
         login.message.text = rtl("نشست شما منقضی شده است؛ دوباره وارد شوید.")
 
     def _enter_dashboard(self, user, permissions, server="", token="",
@@ -364,9 +444,19 @@ class ElectroCalcApp(MDApp):
         self.current_server = server
         self.current_token = token
         self.online = online
-        dashboard = self.root.get_screen("dashboard")
+        username = user.get("username", "")
+        zoom_value = DEFAULT_ZOOM
+        if username:
+            with closing(get_connection()) as connection:
+                zoom_value = get_setting(
+                    connection,
+                    zoom_setting_key(username),
+                    str(DEFAULT_ZOOM),
+                )
+        self.set_zoom(zoom_value, persist=False)
+        dashboard = self.screen_manager.get_screen("dashboard")
         dashboard.set_user(user, self.current_permissions)
-        self.root.current = "dashboard"
+        self.screen_manager.current = "dashboard"
         Logger.info(
             "ElectroCalc: screen=dashboard user=%s superadmin=%s online=%s"
             % (
@@ -379,16 +469,47 @@ class ElectroCalcApp(MDApp):
     def logout(self) -> None:
         if self.online and self.current_server and self.current_token:
             api.logout(self.current_server, self.current_token)
+        self.set_zoom(DEFAULT_ZOOM, persist=False)
         self.current_user = None
         self.current_permissions = set()
         self.current_server = ""
         self.current_token = ""
         self.online = False
-        login = self.root.get_screen("login")
+        login = self.screen_manager.get_screen("login")
         login.password_field.text = ""
         login.message.text = ""
-        self.root.current = "login"
+        self.screen_manager.current = "login"
         Logger.info("ElectroCalc: screen=login action=logout")
+
+    def set_zoom(self, value, persist=True):
+        self.zoom_scale = clamp_zoom(value)
+        viewport = getattr(self, "zoom_viewport", None)
+        if viewport is not None:
+            viewport.set_zoom(self.zoom_scale)
+        username = (self.current_user or {}).get("username", "")
+        if persist and username:
+            with closing(get_connection()) as connection:
+                set_setting(
+                    connection,
+                    zoom_setting_key(username),
+                    str(self.zoom_scale),
+                )
+        manager = getattr(self, "screen_manager", None)
+        if manager is not None:
+            dashboard = manager.get_screen("dashboard")
+            dashboard.update_zoom_display()
+            dashboard.system_panel.update_zoom_display()
+        for widget in tuple(Window.children):
+            update_zoom = getattr(widget, "set_zoom_scale", None)
+            if callable(update_zoom):
+                update_zoom(self.zoom_scale)
+        return self.zoom_scale
+
+    def adjust_zoom(self, amount):
+        return self.set_zoom(self.zoom_scale + amount)
+
+    def reset_zoom(self):
+        return self.set_zoom(DEFAULT_ZOOM)
 
     # ------------------------------------------------------------------
     # Data access

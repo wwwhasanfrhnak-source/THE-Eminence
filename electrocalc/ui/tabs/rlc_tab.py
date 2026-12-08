@@ -3,8 +3,10 @@
 from tkinter import ttk, messagebox, StringVar
 import tkinter as tk
 
+from electrocalc.ui.font_system import mono
 from electrocalc.config import constants as C
 from electrocalc.core import rlc
+from electrocalc.ui.design_system import icon_button
 from electrocalc.ui.scrollable_frame import ScrollableFrame
 
 
@@ -159,12 +161,11 @@ class RLCTab(ScrollableFrame):
         # دکمه‌ها
         btn_box = ttk.Frame(p)
         btn_box.pack(fill="x", pady=(0, 14))
-        ttk.Button(btn_box, text="🧮 محاسبه",
-                   command=self.calculate).pack(side="left", ipadx=20)
-        ttk.Button(btn_box, text="🗑 پاک کردن",
-                   command=self.clear).pack(side="left", padx=8)
-        ttk.Button(btn_box, text="⚡ محاسبه رزونانس",
-                   command=self.calc_resonance).pack(side="left")
+        icon_button(btn_box, "approve", self.calculate, text="محاسبه").pack(
+            side="left")
+        icon_button(btn_box, "clear", self.clear).pack(side="left", padx=8)
+        icon_button(btn_box, "approve", self.calc_resonance,
+                    text="رزونانس").pack(side="left")
 
         # ===== نتایج =====
         res_box = ttk.LabelFrame(p, text="📊  نتایج", padding=14)
@@ -290,7 +291,7 @@ class RLCTab(ScrollableFrame):
             "🔹  پهنای باند:  BW = f₀/Q"
         )
         ttk.Label(formulas, text=text,
-                  font=("Consolas", 9),
+                  font=mono(9, "regular"),
                   foreground=C.COLOR_MUTED,
                   justify="right").pack(anchor="e", fill="x")
 

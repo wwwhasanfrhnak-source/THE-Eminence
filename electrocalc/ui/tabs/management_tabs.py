@@ -7,7 +7,11 @@ from datetime import datetime
 from electrocalc.config import constants as C
 from electrocalc.core import management as mgmt
 from electrocalc.core import projects as proj
+from electrocalc.ui.design_system import apply_icon, fit_dialog, icon_button, pill_button
 from electrocalc.ui.scrollable_frame import ScrollableFrame
+from electrocalc.ui.premium_components import (
+    PageHeader, harmonize_dialog, money_text,
+)
 
 
 STATUS_FA = {"pending": "در انتظار", "approved": "تأیید شده",
@@ -32,6 +36,14 @@ def _projects_map():
     return out
 
 
+def _can(app, permission):
+    user = getattr(app, "current_user", None)
+    if not user:
+        return False
+    from electrocalc.auth import permissions as perms_module
+    return perms_module.has_permission(user, permission)
+
+
 # ==================== تب ساعات کار ====================
 class TimesheetTab(ScrollableFrame):
     def __init__(self, parent, app):
@@ -40,25 +52,22 @@ class TimesheetTab(ScrollableFrame):
         self.build_ui()
         self.refresh()
 
-    def _is_admin(self):
-        return (self.app.current_user
-                and self.app.current_user["role"] == "admin")
+    def _can_see_all(self):
+        return _can(self.app, "timesheets.approve")
 
     def build_ui(self):
         parent = self.inner
-        ttk.Label(parent, text="⏰  ساعات کار", font=C.FONT_TITLE,
-                  foreground=C.COLOR_HEADER_BG).pack(anchor="w", pady=(0, 6))
-        ttk.Label(parent, text="ثبت ورود/خروج و ساعت کار پروژه",
-                  font=C.FONT_BODY, foreground=C.COLOR_MUTED).pack(anchor="w", pady=(0, 15))
+        header = PageHeader(parent, self.app.palette, title="ساعات کار",
+                            subtitle="ثبت ورود/خروج و ساعت کار پروژه", eyebrow="ثبت زمان")
+        header.pack(fill="x", pady=(0, 14))
 
         bar = ttk.Frame(parent)
         bar.pack(fill="x", pady=(0, 15))
-        ttk.Button(bar, text="+ ثبت ساعت", command=self._new).pack(side="left")
-        if self._is_admin():
-            ttk.Button(bar, text="🗑 حذف",
-                       command=self._delete).pack(side="left", padx=8)
-        ttk.Button(bar, text="🔄 بروزرسانی",
-                   command=self.refresh).pack(side="left")
+        if _can(self.app, "timesheets.create"):
+            icon_button(bar, "add", self._new).pack(side="left")
+        if _can(self.app, "timesheets.delete"):
+            icon_button(bar, "delete", self._delete).pack(side="left", padx=8)
+        icon_button(bar, "refresh", self.refresh).pack(side="left")
 
         cols = ("id", "project", "date", "start", "end", "hours", "status")
         self.tree = ttk.Treeview(parent, columns=cols, show="headings", height=12)
@@ -74,7 +83,7 @@ class TimesheetTab(ScrollableFrame):
         for i in self.tree.get_children():
             self.tree.delete(i)
         username = None
-        if not self._is_admin() and self.app.current_user:
+        if not self._can_see_all() and self.app.current_user:
             username = self.app.current_user["username"]
         for t in mgmt.list_timesheets(username=username):
             self.tree.insert("", "end", values=(
@@ -109,6 +118,9 @@ class TimesheetTab(ScrollableFrame):
             on_save=self._save_new)
 
     def _save_new(self, data):
+        if not _can(self.app, "timesheets.create"):
+            messagebox.showerror("دسترسی", "مجوز ثبت ساعت کار را ندارید.")
+            return
         username = self.app.current_user["username"] if self.app.current_user else "?"
         mgmt.create_timesheet(
             username=username,
@@ -121,6 +133,9 @@ class TimesheetTab(ScrollableFrame):
         self.refresh()
 
     def _delete(self):
+        if not _can(self.app, "timesheets.delete"):
+            messagebox.showerror("دسترسی", "مجوز حذف ساعت کار را ندارید.")
+            return
         tid = self._selected_id()
         if not tid:
             return
@@ -138,25 +153,22 @@ class MaterialsTab(ScrollableFrame):
         self.build_ui()
         self.refresh()
 
-    def _is_admin(self):
-        return (self.app.current_user
-                and self.app.current_user["role"] == "admin")
+    def _can_see_all(self):
+        return _can(self.app, "materials.approve")
 
     def build_ui(self):
         parent = self.inner
-        ttk.Label(parent, text="🔧  مصالح", font=C.FONT_TITLE,
-                  foreground=C.COLOR_HEADER_BG).pack(anchor="w", pady=(0, 6))
-        ttk.Label(parent, text="لیست مصالح مصرفی هر پروژه",
-                  font=C.FONT_BODY, foreground=C.COLOR_MUTED).pack(anchor="w", pady=(0, 15))
+        header = PageHeader(parent, self.app.palette, title="مصالح",
+                            subtitle="لیست مصالح مصرفی هر پروژه", eyebrow="مدیریت مصالح")
+        header.pack(fill="x", pady=(0, 14))
 
         bar = ttk.Frame(parent)
         bar.pack(fill="x", pady=(0, 15))
-        ttk.Button(bar, text="+ مصالح جدید", command=self._new).pack(side="left")
-        if self._is_admin():
-            ttk.Button(bar, text="🗑 حذف",
-                       command=self._delete).pack(side="left", padx=8)
-        ttk.Button(bar, text="🔄 بروزرسانی",
-                   command=self.refresh).pack(side="left")
+        if _can(self.app, "materials.create"):
+            icon_button(bar, "add", self._new).pack(side="left")
+        if _can(self.app, "materials.delete"):
+            icon_button(bar, "delete", self._delete).pack(side="left", padx=8)
+        icon_button(bar, "refresh", self.refresh).pack(side="left")
 
         cols = ("id", "project", "name", "qty", "unit", "total", "status")
         self.tree = ttk.Treeview(parent, columns=cols, show="headings", height=12)
@@ -172,13 +184,13 @@ class MaterialsTab(ScrollableFrame):
         for i in self.tree.get_children():
             self.tree.delete(i)
         u = None
-        if not self._is_admin() and self.app.current_user:
+        if not self._can_see_all() and self.app.current_user:
             u = self.app.current_user["username"]
         for m in mgmt.list_materials(created_by=u):
             self.tree.insert("", "end", values=(
                 m["id"], m["project_name"] or "-", m["name"],
                 f"{m['quantity']:.2f}", m["unit"] or "-",
-                f"{m['total_price']:,.0f}",
+                money_text(m['total_price']),
                 STATUS_FA.get(m["status"], m["status"])))
 
     def _selected_id(self):
@@ -209,6 +221,9 @@ class MaterialsTab(ScrollableFrame):
             on_save=self._save_new)
 
     def _save_new(self, data):
+        if not _can(self.app, "materials.create"):
+            messagebox.showerror("دسترسی", "مجوز ثبت مصالح را ندارید.")
+            return
         u = self.app.current_user["username"] if self.app.current_user else "?"
         mgmt.create_material(
             project_id=data.get("project"),
@@ -222,6 +237,9 @@ class MaterialsTab(ScrollableFrame):
         self.refresh()
 
     def _delete(self):
+        if not _can(self.app, "materials.delete"):
+            messagebox.showerror("دسترسی", "مجوز حذف مصالح را ندارید.")
+            return
         mid = self._selected_id()
         if not mid:
             return
@@ -239,25 +257,22 @@ class ExpensesTab(ScrollableFrame):
         self.build_ui()
         self.refresh()
 
-    def _is_admin(self):
-        return (self.app.current_user
-                and self.app.current_user["role"] == "admin")
+    def _can_see_all(self):
+        return _can(self.app, "finance.reports_view")
 
     def build_ui(self):
         parent = self.inner
-        ttk.Label(parent, text="💰  هزینه‌ها", font=C.FONT_TITLE,
-                  foreground=C.COLOR_HEADER_BG).pack(anchor="w", pady=(0, 6))
-        ttk.Label(parent, text="ثبت و مدیریت هزینه‌های پروژه",
-                  font=C.FONT_BODY, foreground=C.COLOR_MUTED).pack(anchor="w", pady=(0, 15))
+        header = PageHeader(parent, self.app.palette, title="هزینه‌ها",
+                            subtitle="ثبت و مدیریت هزینه‌های پروژه", eyebrow="کنترل هزینه")
+        header.pack(fill="x", pady=(0, 14))
 
         bar = ttk.Frame(parent)
         bar.pack(fill="x", pady=(0, 15))
-        ttk.Button(bar, text="+ هزینه جدید", command=self._new).pack(side="left")
-        if self._is_admin():
-            ttk.Button(bar, text="🗑 حذف",
-                       command=self._delete).pack(side="left", padx=8)
-        ttk.Button(bar, text="🔄 بروزرسانی",
-                   command=self.refresh).pack(side="left")
+        if _can(self.app, "finance.expense.create"):
+            icon_button(bar, "add", self._new).pack(side="left")
+        if _can(self.app, "finance.expense.delete"):
+            icon_button(bar, "delete", self._delete).pack(side="left", padx=8)
+        icon_button(bar, "refresh", self.refresh).pack(side="left")
 
         cols = ("id", "project", "title", "amount", "category", "date", "status")
         self.tree = ttk.Treeview(parent, columns=cols, show="headings", height=12)
@@ -273,12 +288,12 @@ class ExpensesTab(ScrollableFrame):
         for i in self.tree.get_children():
             self.tree.delete(i)
         u = None
-        if not self._is_admin() and self.app.current_user:
+        if not self._can_see_all() and self.app.current_user:
             u = self.app.current_user["username"]
         for e in mgmt.list_expenses(created_by=u):
             self.tree.insert("", "end", values=(
                 e["id"], e["project_name"] or "-", e["title"],
-                f"{e['amount']:,.0f}", e["category"] or "-",
+                money_text(e['amount']), e["category"] or "-",
                 e["expense_date"] or "-",
                 STATUS_FA.get(e["status"], e["status"])))
 
@@ -309,6 +324,9 @@ class ExpensesTab(ScrollableFrame):
             on_save=self._save_new)
 
     def _save_new(self, data):
+        if not _can(self.app, "finance.expense.create"):
+            messagebox.showerror("دسترسی", "مجوز ثبت هزینه را ندارید.")
+            return
         u = self.app.current_user["username"] if self.app.current_user else "?"
         mgmt.create_expense(
             project_id=data.get("project"),
@@ -321,6 +339,9 @@ class ExpensesTab(ScrollableFrame):
         self.refresh()
 
     def _delete(self):
+        if not _can(self.app, "finance.expense.delete"):
+            messagebox.showerror("دسترسی", "مجوز حذف هزینه‌ها را ندارید.")
+            return
         eid = self._selected_id()
         if not eid:
             return
@@ -338,27 +359,24 @@ class FilesTab(ScrollableFrame):
         self.build_ui()
         self.refresh()
 
-    def _is_admin(self):
-        return (self.app.current_user
-                and self.app.current_user["role"] == "admin")
+    def _can_see_all(self):
+        return _can(self.app, "files.edit")
 
     def build_ui(self):
         parent = self.inner
-        ttk.Label(parent, text="📎  فایل‌ها", font=C.FONT_TITLE,
-                  foreground=C.COLOR_HEADER_BG).pack(anchor="w", pady=(0, 6))
-        ttk.Label(parent, text="آپلود و مدیریت عکس/PDF/نقشه",
-                  font=C.FONT_BODY, foreground=C.COLOR_MUTED).pack(anchor="w", pady=(0, 15))
+        header = PageHeader(parent, self.app.palette, title="فایل‌ها",
+                            subtitle="آپلود و مدیریت عکس، PDF و نقشه", eyebrow="آرشیو پروژه")
+        header.pack(fill="x", pady=(0, 14))
 
         bar = ttk.Frame(parent)
         bar.pack(fill="x", pady=(0, 15))
-        ttk.Button(bar, text="+ آپلود فایل", command=self._upload).pack(side="left")
-        ttk.Button(bar, text="👁 باز کردن",
-                   command=self._open).pack(side="left", padx=8)
-        if self._is_admin():
-            ttk.Button(bar, text="🗑 حذف",
-                       command=self._delete).pack(side="left")
-        ttk.Button(bar, text="🔄 بروزرسانی",
-                   command=self.refresh).pack(side="left", padx=8)
+        if _can(self.app, "files.upload"):
+            icon_button(bar, "upload", self._upload).pack(side="left")
+        if _can(self.app, "files.view"):
+            icon_button(bar, "view", self._open).pack(side="left", padx=8)
+        if _can(self.app, "files.delete"):
+            icon_button(bar, "delete", self._delete).pack(side="left")
+        icon_button(bar, "refresh", self.refresh).pack(side="left", padx=8)
 
         cols = ("id", "project", "title", "uploaded_by", "uploaded_at")
         self.tree = ttk.Treeview(parent, columns=cols, show="headings", height=12)
@@ -373,7 +391,7 @@ class FilesTab(ScrollableFrame):
         for i in self.tree.get_children():
             self.tree.delete(i)
         u = None
-        if not self._is_admin() and self.app.current_user:
+        if not self._can_see_all() and self.app.current_user:
             u = self.app.current_user["username"]
         for f in mgmt.list_files(uploaded_by=u):
             self.tree.insert("", "end", values=(
@@ -389,6 +407,9 @@ class FilesTab(ScrollableFrame):
         return int(self.tree.item(s[0], "values")[0])
 
     def _upload(self):
+        if not _can(self.app, "files.upload"):
+            messagebox.showerror("دسترسی", "مجوز بارگذاری فایل را ندارید.")
+            return
         if not proj.list_projects():
             messagebox.showwarning("هشدار", "اول یک پروژه بساز.")
             return
@@ -422,6 +443,9 @@ class FilesTab(ScrollableFrame):
         self.refresh()
 
     def _open(self):
+        if not _can(self.app, "files.view"):
+            messagebox.showerror("دسترسی", "مجوز مشاهده فایل‌ها را ندارید.")
+            return
         fid = self._selected_id()
         if not fid:
             return
@@ -439,6 +463,9 @@ class FilesTab(ScrollableFrame):
                 messagebox.showerror("خطا", str(e))
 
     def _delete(self):
+        if not _can(self.app, "files.delete"):
+            messagebox.showerror("دسترسی", "مجوز حذف فایل را ندارید.")
+            return
         fid = self._selected_id()
         if not fid:
             return
@@ -459,17 +486,15 @@ class MessagesTab(ScrollableFrame):
 
     def build_ui(self):
         parent = self.inner
-        ttk.Label(parent, text="💬  پیام‌ها", font=C.FONT_TITLE,
-                  foreground=C.COLOR_HEADER_BG).pack(anchor="w", pady=(0, 6))
-        ttk.Label(parent, text="پیام بین کاربران برنامه",
-                  font=C.FONT_BODY, foreground=C.COLOR_MUTED).pack(anchor="w", pady=(0, 15))
+        header = PageHeader(parent, self.app.palette, title="پیام‌ها",
+                            subtitle="پیام بین کاربران برنامه", eyebrow="ارتباط داخلی")
+        header.pack(fill="x", pady=(0, 14))
 
         bar = ttk.Frame(parent)
         bar.pack(fill="x", pady=(0, 15))
-        ttk.Button(bar, text="✉️ پیام جدید",
-                   command=self._new).pack(side="left")
-        ttk.Button(bar, text="🔄 بروزرسانی",
-                   command=self.refresh).pack(side="left", padx=8)
+        if _can(self.app, "messages.send"):
+            icon_button(bar, "add", self._new).pack(side="left")
+        icon_button(bar, "refresh", self.refresh).pack(side="left", padx=8)
 
         ttk.Label(bar, text="صندوق:",
                   font=C.FONT_BODY).pack(side="left", padx=(15, 5))
@@ -516,6 +541,9 @@ class MessagesTab(ScrollableFrame):
         return int(self.tree.item(s[0], "values")[0])
 
     def _new(self):
+        if not _can(self.app, "messages.send"):
+            messagebox.showerror("دسترسی", "مجوز ارسال پیام را ندارید.")
+            return
         from electrocalc.data.database import get_connection
         conn = get_connection()
         cur = conn.cursor()
@@ -556,19 +584,16 @@ class ApprovalsTab(ScrollableFrame):
 
     def build_ui(self):
         parent = self.inner
-        ttk.Label(parent, text="✅  تأییدها", font=C.FONT_TITLE,
-                  foreground=C.COLOR_HEADER_BG).pack(anchor="w", pady=(0, 6))
-        ttk.Label(parent, text="تأیید یا رد کردن آیتم‌های در انتظار",
-                  font=C.FONT_BODY, foreground=C.COLOR_MUTED).pack(anchor="w", pady=(0, 15))
+        header = PageHeader(parent, self.app.palette, title="تأییدها",
+                            subtitle="تأیید یا رد کردن آیتم‌های در انتظار", eyebrow="گردش تأیید")
+        header.pack(fill="x", pady=(0, 14))
 
         bar = ttk.Frame(parent)
         bar.pack(fill="x", pady=(0, 15))
-        ttk.Button(bar, text="✅ تأیید",
-                   command=self._approve).pack(side="left")
-        ttk.Button(bar, text="❌ رد",
-                   command=self._reject).pack(side="left", padx=8)
-        ttk.Button(bar, text="🔄 بروزرسانی",
-                   command=self.refresh).pack(side="left")
+        if _can(self.app, "approvals.manage"):
+            icon_button(bar, "approve", self._approve).pack(side="left")
+            icon_button(bar, "reject", self._reject).pack(side="left", padx=8)
+        icon_button(bar, "refresh", self.refresh).pack(side="left")
 
         cols = ("type", "title", "who", "date", "project")
         self.tree = ttk.Treeview(parent, columns=cols, show="headings", height=15)
@@ -596,6 +621,9 @@ class ApprovalsTab(ScrollableFrame):
         return self._items[int(s[0])]
 
     def _approve(self):
+        if not _can(self.app, "approvals.manage"):
+            messagebox.showerror("دسترسی", "مجوز تأیید را ندارید.")
+            return
         it = self._selected_item()
         if not it:
             return
@@ -604,6 +632,9 @@ class ApprovalsTab(ScrollableFrame):
         self.refresh()
 
     def _reject(self):
+        if not _can(self.app, "approvals.manage"):
+            messagebox.showerror("دسترسی", "مجوز رد کردن را ندارید.")
+            return
         it = self._selected_item()
         if not it:
             return
@@ -621,10 +652,9 @@ class EducationTab(ScrollableFrame):
 
     def build_ui(self):
         parent = self.inner
-        ttk.Label(parent, text="🎓  آموزش", font=C.FONT_TITLE,
-                  foreground=C.COLOR_HEADER_BG).pack(anchor="w", pady=(0, 6))
-        ttk.Label(parent, text="مطالب آموزشی و راهنماهای کاربردی",
-                  font=C.FONT_BODY, foreground=C.COLOR_MUTED).pack(anchor="w", pady=(0, 20))
+        header = PageHeader(parent, self.app.palette, title="آموزش",
+                            subtitle="مطالب آموزشی و راهنماهای کاربردی", eyebrow="راهنما")
+        header.pack(fill="x", pady=(0, 14))
 
         items = [
             ("⚡ قانون اهم",
@@ -692,11 +722,12 @@ class SimpleFormDialog:
         self.win = tk.Toplevel(parent)
         self.win.title(title)
         h = min(150 + len(fields) * 45, 650)
-        self.win.geometry(f"480x{h}")
+        fit_dialog(self.win, 480, h, parent)
         self.win.configure(bg=C.COLOR_BG)
         self.win.transient(parent)
         self.win.grab_set()
         self._build_ui(title)
+        harmonize_dialog(self.win)
 
     def _build_ui(self, title):
         tk.Label(self.win, text=f"➕ {title}", font=C.FONT_TITLE,
@@ -732,9 +763,9 @@ class SimpleFormDialog:
 
         btns = tk.Frame(self.win, bg=C.COLOR_BG)
         btns.pack(pady=20)
-        ttk.Button(btns, text="ذخیره", command=self._save).pack(
-            side="left", padx=5, ipadx=20, ipady=4)
-        ttk.Button(btns, text="انصراف",
+        save_btn = pill_button(btns, "ذخیره", command=self._save)
+        save_btn.pack(side="left", padx=5, ipadx=20, ipady=4)
+        pill_button(btns, "انصراف",
                    command=self.win.destroy).pack(
             side="left", padx=5, ipadx=20, ipady=4)
 
@@ -762,7 +793,7 @@ class MessageDialog:
         self.sender = sender
         self.win = tk.Toplevel(parent)
         self.win.title("پیام جدید")
-        self.win.geometry("480x500")
+        fit_dialog(self.win, 480, 500, parent)
         self.win.configure(bg=C.COLOR_BG)
         self.win.transient(parent)
         self.win.grab_set()
@@ -797,11 +828,12 @@ class MessageDialog:
 
         btns = tk.Frame(self.win, bg=C.COLOR_BG)
         btns.pack(pady=20)
-        ttk.Button(btns, text="ارسال", command=self._send).pack(
-            side="left", padx=5, ipadx=20, ipady=4)
-        ttk.Button(btns, text="انصراف",
+        pill_button(btns, "ارسال", command=self._send).pack(side="left", padx=5)
+        pill_button(btns, "انصراف",
                    command=self.win.destroy).pack(
             side="left", padx=5, ipadx=20, ipady=4)
+
+        harmonize_dialog(self.win)
 
     def _send(self):
         try:

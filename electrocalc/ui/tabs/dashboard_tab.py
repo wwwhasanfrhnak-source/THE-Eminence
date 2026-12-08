@@ -1,4 +1,4 @@
-"""Modern, theme-aware Tk dashboard with operational and financial summaries."""
+"""داشبورد مدیریتی — کارت‌های آماری، درآمد و نمودارهای تحلیلی."""
 
 import os
 import queue
@@ -8,21 +8,24 @@ from pathlib import Path
 from tkinter import messagebox
 from datetime import datetime
 
+import customtkinter as ctk
+
 from electrocalc.config import themes as themes_module
 from electrocalc.core import dashboard as db_stats
 from electrocalc.core.income_trends import get_financial_dashboard
-from electrocalc.ui.design_system import TOKENS
+from electrocalc.ui.font_system import fa, mono
+from electrocalc.ui.ctk_ui import CARD_RADIUS, soft_tint, ui_font
+from electrocalc.ui.design_system import ACTION_ICONS, AnimatedButton, TOKENS
+from electrocalc.ui.labels import project_status_fa
+from electrocalc.ui.premium_components import (
+    ChartCanvas,
+    KpiCard,
+    PageHeader,
+    money_text,
+)
 from electrocalc.ui.scrollable_frame import ScrollableFrame
-
-# ایمپورت کارت‌های مدرن (اگر موجود باشند)
-try:
-    from electrocalc.ui.components.modern_card import ModernCard
-except Exception:
-    ModernCard = None
-
-CHART_COLORS = ["#3867E8", "#16A6C7", "#168A65", "#E59A26",
-                "#D84C5B", "#9B5DE5", "#14A8A0", "#E45D9A"]
-REVENUE_COLORS = {"invoiced": "#3867E8", "received": "#168A65"}
+from electrocalc.utils.paths import assets_dir
+from electrocalc.ui.zoom import photo_image
 
 
 def _get_colors():
@@ -32,266 +35,221 @@ def _get_colors():
     except Exception:
         theme_name = "light"
     palette = themes_module.get_palette(theme_name)
-    return {key: palette[key] for key in
-            ("bg", "card", "border", "text", "muted", "accent", "danger", "success")}
+    keys = ("bg", "card", "surface_alt", "border", "text", "muted", "accent",
+            "danger", "success", "warning", "info", "active_bg",
+            "accent_soft", "font_family", "chart")
+    return {key: palette[key] for key in keys if key in palette}
 
 
-class Surface(tk.Frame):
-    def __init__(self, parent, palette, padding=16, **kwargs):
-        # اگر ModernCard موجود باشد، از آن استفاده می‌کنیم
-        if ModernCard is not None and "height" in kwargs:
-            h = kwargs.pop("height")
-            w = kwargs.pop("width", 200)
-            super(ModernCard, self).__init__(parent, width=w, height=h, bg=palette["card"], border_color=palette["border"])
-            self.palette = palette
-            self.body = tk.Frame(self, bg=palette["card"])
-            self.body.place(x=16, y=16, relwidth=0.88, relheight=0.88)
-        else:
-            super().__init__(parent, bg=palette["card"], highlightbackground=palette["border"],
-                             highlightthickness=1, **kwargs)
-            self.palette = palette
-            self.body = tk.Frame(self, bg=palette["card"])
-            self.body.pack(fill="both", expand=True, padx=padding, pady=padding)
+def _family(colors):
+    return colors.get("font_family") or TOKENS["font_family"]
 
 
-class SectionCard(Surface):
-    def __init__(self, parent, title, icon, palette, height=None, **kwargs):
-        super().__init__(parent, palette, padding=14, height=height, width=kwargs.get("width", 300))
-        if height and ModernCard is None:
-            self.configure(height=height)
-            self.pack_propagate(False)
-        header = tk.Frame(self.body, bg=palette["card"])
-        header.pack(fill="x", pady=(0, 10))
-        tk.Label(header, text=title, bg=palette["card"], fg=palette["text"],
-                 font=(TOKENS["font_family"], TOKENS["font_section"], "bold"),
-                 anchor="e").pack(side="right")
-        tk.Label(header, text=icon, bg=palette["card"], fg=palette["accent"],
-                 font=("Segoe UI Emoji", 15)).pack(side="right", padx=(0, 7))
-        self.content = tk.Frame(self.body, bg=palette["card"])
-        self.content.pack(fill="both", expand=True)
+class SectionCard(ctk.CTkFrame):
+    """کارت سطح‌دار با هدر عنوان و بدنه‌ی آزاد."""
+
+    def __init__(self, parent, title, icon, palette, height=265, **kwargs):
+        super().__init__(
+            parent, fg_color=palette["card"], corner_radius=CARD_RADIUS,
+            border_width=1, border_color=palette["border"], height=height, **kwargs,
+        )
+        self.pack_propagate(False)
+        self.palette = palette
+        family = _family(palette)
+
+        header = tk.Frame(self, bg=palette["card"])
+        header.pack(fill="x", padx=16, pady=(13, 0))
+        tk.Label(header, text=icon, bg=palette["card"],
+                 fg=palette["accent"],
+                 font=("Segoe UI Emoji", 12)).pack(side="right")
+        tk.Label(header, text=title, fg=palette["text"],
+                 bg=palette["card"], anchor="e",
+                 font=fa(11, "semibold")).pack(side="right", padx=(0, 7))
+
+        tk.Frame(self, height=1, bg=palette["border"]).pack(
+            fill="x", padx=16, pady=(9, 0))
+
+        self.content = tk.Frame(self, bg=palette["card"])
+        self.content.pack(fill="both", expand=True, padx=8, pady=(6, 10))
 
 
-class StatCard(Surface):
-    def __init__(self, parent, icon, title, value, note, accent, palette):
-        super().__init__(parent, palette, padding=13, height=108, width=220)
-        if ModernCard is None:
-            self.configure(height=108)
-            self.pack_propagate(False)
-        stripe = tk.Frame(self, bg=accent, height=3)
-        stripe.pack(fill="x", side="top")
-        body = tk.Frame(self, bg=palette["card"])
-        body.pack(fill="both", expand=True, padx=13, pady=10)
-        title_row = tk.Frame(body, bg=palette["card"])
-        title_row.pack(fill="x")
-        tk.Label(title_row, text=title, bg=palette["card"], fg=palette["muted"],
-                 font=(TOKENS["font_family"], 9, "bold"), anchor="e").pack(side="right")
-        tk.Label(title_row, text=icon, bg=palette["card"], fg=accent,
-                 font=("Segoe UI Emoji", 14)).pack(side="right", padx=(0, 6))
-        tk.Label(body, text=str(value), bg=palette["card"], fg=palette["text"],
-                 font=(TOKENS["font_family"], 17, "bold"), anchor="e").pack(anchor="e", pady=(7, 0))
-        tk.Label(body, text=note, bg=palette["card"], fg=accent,
-                 font=(TOKENS["font_family"], 8), anchor="e").pack(anchor="e")
-
-
-class RevenueCard(Surface):
+class RevenueCard(ctk.CTkFrame):
     def __init__(self, parent, title, icon, accent, palette):
-        super().__init__(parent, palette, padding=12, height=112, width=220)
-        if ModernCard is None:
-            self.configure(height=112)
-            self.pack_propagate(False)
-        header = tk.Frame(self.body, bg=palette["card"])
+        super().__init__(
+            parent, fg_color=palette["card"], corner_radius=CARD_RADIUS,
+            border_width=1, border_color=palette["border"], height=112,
+        )
+        self.pack_propagate(False)
+        self.palette = palette
+        family = _family(palette)
+
+        body = tk.Frame(self, bg=palette["card"])
+        body.pack(fill="both", expand=True, padx=15, pady=11)
+
+        header = tk.Frame(body, bg=palette["card"])
         header.pack(fill="x")
-        tk.Label(header, text=title, bg=palette["card"], fg=palette["muted"],
-                 font=(TOKENS["font_family"], 9, "bold"), anchor="e").pack(side="right")
-        tk.Label(header, text=icon, bg=palette["card"], fg=accent,
-                 font=("Segoe UI Emoji", 14)).pack(side="right", padx=(0, 5))
-        self.invoiced = tk.Label(self.body, text="—", bg=palette["card"], fg=palette["text"],
-                                 font=(TOKENS["font_family"], 15, "bold"), anchor="e")
-        self.invoiced.pack(fill="x", anchor="e", pady=(7, 0))
-        self.received = tk.Label(self.body, text="وصول‌شده: —", bg=palette["card"], fg=accent,
-                                 font=(TOKENS["font_family"], 8, "bold"), anchor="e")
-        self.received.pack(fill="x", anchor="e")
+        tk.Label(header, text="●", fg=accent, bg=palette["card"],
+                 font=fa(8, "regular")).pack(side="left")
+        tk.Label(header, text=title, fg=palette["muted"],
+                 bg=palette["card"], anchor="e",
+                 font=fa(9, "semibold")).pack(side="right")
+        tk.Label(header, text=icon, fg=accent,
+                 bg=palette["card"],
+                 font=("Segoe UI Emoji", 12)).pack(side="right", padx=(0, 6))
+
+        self.invoiced = tk.Label(body, text="—", fg=palette["text"],
+                                 bg=palette["card"], anchor="e",
+                                 font=fa(14, "semibold"))
+        self.invoiced.pack(fill="x", pady=(8, 0))
+        self.received = tk.Label(body, text="وصول‌شده: —", fg=accent,
+                                 bg=palette["card"], anchor="e",
+                                 font=fa(9, "semibold"))
+        self.received.pack(fill="x")
 
     def set_values(self, invoiced, received):
-        self.invoiced.configure(text=f"{invoiced:,.0f} تومان")
-        self.received.configure(text=f"وصول‌شده: {received:,.0f} تومان")
-
-
-class RevenueChart(tk.Canvas):
-    def __init__(self, parent, palette, chart_type="line", **kwargs):
-        super().__init__(parent, height=220, bg=palette["card"], highlightthickness=0,
-                         borderwidth=0, **kwargs)
-        self.palette = palette
-        self.chart_type = chart_type
-        self.series = {"labels": [], "invoiced": [], "received": []}
-        self.bind("<Configure>", self._redraw)
-
-    def set_series(self, series):
-        self.series = series or {"labels": [], "invoiced": [], "received": []}
-        self._redraw()
-
-    def _redraw(self, event=None):
-        self.delete("all")
-        width, height = max(self.winfo_width(), 240), max(self.winfo_height(), 170)
-        p = self.palette
-        labels = self.series.get("labels", [])
-        invoiced = self.series.get("invoiced", [])
-        received = self.series.get("received", [])
-        if not labels:
-            self.create_text(width/2, height/2, text="داده‌ای برای نمایش نیست",
-                             fill=p["muted"], font=(TOKENS["font_family"], 10))
-            return
-
-        legend_y = 8
-        self.create_oval(width-108, legend_y, width-98, legend_y+10, fill=REVENUE_COLORS["invoiced"], outline="")
-        self.create_text(width-92, legend_y+5, text="فاکتورشده", anchor="w", fill=p["muted"], font=(TOKENS["font_family"], 8))
-        self.create_oval(width-205, legend_y, width-195, legend_y+10, fill=REVENUE_COLORS["received"], outline="")
-        self.create_text(width-189, legend_y+5, text="وصول‌شده", anchor="w", fill=p["muted"], font=(TOKENS["font_family"], 8))
-
-        left, right, top, bottom = 42, 12, 27, 31
-        graph_w, graph_h = max(1, width-left-right), max(1, height-top-bottom)
-        max_value = max([0.0] + invoiced + received) or 1.0
-        for index in range(4):
-            y = top + graph_h*index/3
-            self.create_line(left, y, width-right, y, fill=p["border"], dash=(2, 4))
-
-        if self.chart_type == "bar":
-            slot = graph_w/max(1, len(labels))
-            bar_width = min(18, slot*.30)
-            for i, (bill, cash) in enumerate(zip(invoiced, received)):
-                center = left+slot*(i+.5)
-                for offset, value, color in ((-bar_width/2, bill, REVENUE_COLORS["invoiced"]),
-                                             (bar_width/2, cash, REVENUE_COLORS["received"])):
-                    bar_height = value/max_value*graph_h
-                    self.create_rectangle(center+offset-bar_width/2, top+graph_h-bar_height,
-                                          center+offset+bar_width/2, top+graph_h, fill=color, outline="")
-                self._label(i, center, height-bottom+13, labels, len(labels))
-            return
-
-        self._draw_line(invoiced, labels, left, top, graph_w, graph_h, max_value, REVENUE_COLORS["invoiced"])
-        self._draw_line(received, labels, left, top, graph_w, graph_h, max_value, REVENUE_COLORS["received"])
-        count = len(labels)
-        step = max(1, count//6)
-        for index in range(0, count, step):
-            x = left+graph_w*index/max(1, count-1)
-            self._label(index, x, height-bottom+13, labels, count)
-
-    def _draw_line(self, values, labels, left, top, graph_w, graph_h, maximum, color):
-        points = [(left+graph_w*i/max(1, len(labels)-1),
-                   top+graph_h-value/maximum*graph_h) for i, value in enumerate(values)]
-        if len(points) > 1:
-            self.create_line([coord for point in points for coord in point],
-                             fill=color, width=2, smooth=True, splinesteps=12)
-        for x, y in points:
-            self.create_oval(x-2.5, y-2.5, x+2.5, y+2.5, fill=color, outline=color)
-
-    def _label(self, index, x, y, labels, count):
-        if index < count:
-            self.create_text(x, y, text=str(labels[index]), fill=self.palette["muted"],
-                             font=(TOKENS["font_family"], 7))
+        self.invoiced.configure(text=money_text(invoiced))
+        self.received.configure(text=f"وصول‌شده: {money_text(received)}")
 
 
 class DashboardTab(ScrollableFrame):
     REFRESH_MS = 5000
 
     def __init__(self, parent, app):
-        super().__init__(parent, padding=TOKENS["space_lg"], bg=_get_colors()["bg"])
+        palette = getattr(app, "palette", None) or _get_colors()
+        super().__init__(parent, padding=TOKENS["space_lg"] - 4, bg=palette["bg"])
         self.app = app
-        self.colors = _get_colors()
+        self.colors = palette
         self._income_refresh_job = None
         self._income_poll_job = None
         self._income_thread = None
         self._income_results = queue.Queue()
         self._destroyed = False
+        self._status_icon_img = None
         self.build_ui()
         self.bind("<Destroy>", self._on_destroy, add="+")
         self.after(200, self.refresh)
         self._schedule_income_refresh()
 
+    # ------------------------------------------------------------------ UI
     def build_ui(self):
-        p, c = self.inner, self.colors
-        header = tk.Frame(p, bg=c["bg"])
-        header.pack(fill="x", pady=(0, TOKENS["space_lg"]))
-        title_block = tk.Frame(header, bg=c["bg"])
-        title_block.pack(side="right")
-        tk.Label(title_block, text="داشبورد مدیریتی", bg=c["bg"], fg=c["text"],
-                 font=(TOKENS["font_family"], TOKENS["font_title"], "bold"), anchor="e").pack(anchor="e")
-        tk.Label(title_block, text="نمای کلی از عملکرد پروژه‌ها و امور مالی", bg=c["bg"],
-                 fg=c["muted"], font=(TOKENS["font_family"], TOKENS["font_body"])).pack(anchor="e", pady=(3, 0))
-        actions = tk.Frame(header, bg=c["bg"])
-        actions.pack(side="left", pady=5)
-        self._action_button(actions, "بروزرسانی", self.refresh, c["accent"])
-        self._action_button(actions, "Excel", self.export_excel, c["success"])
-        self._action_button(actions, "PDF", self.export_pdf_pro, c["danger"])
+        host, c = self.inner, self.colors
 
-        self.kpi_row = tk.Frame(p, bg=c["bg"])
+        header = PageHeader(
+            host, c,
+            title="داشبورد مدیریتی",
+            subtitle="تصویر زنده‌ی پروژه‌ها، درآمد و عملکرد تیم",
+            eyebrow="نمای کلی",
+        )
+        header.pack(fill="x", pady=(0, TOKENS["space_md"]))
+
+        self._action_button(header.actions, "refresh", "بروزرسانی",
+                            self.refresh, c["accent"])
+        self._action_button(header.actions, "excel", "Excel",
+                            self.export_excel, c["success"])
+        self._action_button(header.actions, "pdf", "PDF",
+                            self.export_pdf_pro, c["danger"])
+
+        live = tk.Frame(header.actions, bg=c["bg"])
+        live.pack(side="left", padx=(10, 4))
+        tk.Label(live, text="●", bg=c["bg"], fg=c["success"],
+                 font=(_family(c), 9)).pack(side="right")
+        tk.Label(live, text="به‌روزرسانی زنده هر ۵ ثانیه", bg=c["bg"],
+                 fg=c["muted"], font=(_family(c), 8)).pack(
+            side="right", padx=(5, 0))
+
+        self.kpi_row = tk.Frame(host, bg=c["bg"])
         self.kpi_row.pack(fill="x", pady=(0, TOKENS["space_md"]))
-        revenue_row = tk.Frame(p, bg=c["bg"])
+        for column in range(5):
+            self.kpi_row.columnconfigure(column, weight=1)
+
+        revenue_row = tk.Frame(host, bg=c["bg"])
         revenue_row.pack(fill="x", pady=(0, TOKENS["space_md"]))
+        for column in range(4):
+            revenue_row.columnconfigure(column, weight=1)
         self.revenue_cards = {}
-        for key, title, icon, accent in (
-                ("all", "کل درآمد", "💰", c["accent"]),
-                ("today", "امروز", "☀️", "#168A65"),
-                ("week", "این هفته", "📈", "#168A65"),
-                ("month", "این ماه", "🗓", "#E59A26")):
+        for column, (key, title, icon, accent) in enumerate((
+                ("all", "کل درآمد", "", c["accent"]),
+                ("today", "امروز", "", c["success"]),
+                ("week", "این هفته", "", c["info"]),
+                ("month", "این ماه", "", c["warning"]))):
             card = RevenueCard(revenue_row, title, icon, accent, c)
-            card.pack(side="right", fill="both", expand=True, padx=4)
+            card.grid(row=0, column=column, sticky="nsew",
+                      padx=(0 if column == 3 else 6, 0))
             self.revenue_cards[key] = card
 
-        work_row = tk.Frame(p, bg=c["bg"])
-        work_row.pack(fill="x", pady=(0, TOKENS["space_md"]))
-        
-        self.gauges_card = SectionCard(work_row, "شاخص‌های عملیاتی", "🎯", c, height=265)
-        self.gauges_card.pack(side="right", fill="both", expand=True, padx=(0, 6))
-        self.gauges_canvas = tk.Canvas(self.gauges_card.content, height=210, bg=c["card"], highlightthickness=0)
-        self.gauges_canvas.pack(fill="both", expand=True)
-        
-        self.line_card = SectionCard(work_row, "ساعات کار هفتگی", "⏱", c, height=265)
-        self.line_card.pack(side="right", fill="both", expand=True, padx=6)
-        self.line_canvas = tk.Canvas(self.line_card.content, height=210, bg=c["card"], highlightthickness=0)
-        self.line_canvas.pack(fill="both", expand=True)
-        
-        self.pie_card = SectionCard(work_row, "وضعیت پروژه‌ها", "◒", c, height=265)
-        self.pie_card.pack(side="right", fill="both", expand=True, padx=(6, 0))
-        self.pie_canvas = tk.Canvas(self.pie_card.content, height=210, bg=c["card"], highlightthickness=0)
-        self.pie_canvas.pack(fill="both", expand=True)
+        charts_row = tk.Frame(host, bg=c["bg"])
+        charts_row.pack(fill="x", pady=(0, TOKENS["space_md"]))
+        for column in range(3):
+            charts_row.columnconfigure(column, weight=1)
+
+        self.line_card = SectionCard(charts_row, "ساعات کار هفتگی", "◵", c, height=268)
+        self.line_card.grid(row=0, column=2, sticky="nsew", padx=(6, 0))
+        self.line_chart = ChartCanvas(self.line_card.content, c, kind="area",
+                                      height=210)
+        self.line_chart.pack(fill="both", expand=True)
+
+        self.pie_card = SectionCard(charts_row, "وضعیت پروژه‌ها", "◒", c, height=268)
+        self.pie_card.grid(row=0, column=1, sticky="nsew", padx=6)
+        self.pie_chart = ChartCanvas(self.pie_card.content, c, kind="donut",
+                                     height=210)
+        self.pie_chart.pack(fill="both", expand=True)
+
+        self.donut_card = SectionCard(charts_row, "سهم هزینه‌ها", "◔", c, height=268)
+        self.donut_card.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+        self.donut_chart = ChartCanvas(self.donut_card.content, c, kind="donut",
+                                       height=210)
+        self.donut_chart.pack(fill="both", expand=True)
+
+        status_row = tk.Frame(host, bg=c["bg"])
+        status_row.pack(fill="x", pady=(0, TOKENS["space_md"]))
+        for column in range(3):
+            status_row.columnconfigure(column, weight=1)
+
+        self.status_card = SectionCard(status_row, "وضعیت کلی پروژه‌ها", "✓", c, height=250)
+        self.status_card.grid(row=0, column=2, sticky="nsew", padx=(6, 0))
+        self.status_body = tk.Frame(self.status_card.content, bg=c["card"])
+        self.status_body.pack(fill="both", expand=True, padx=6, pady=2)
+
+        self.hbars_card = SectionCard(status_row, "ساعات کار تیم", "◫", c, height=250)
+        self.hbars_card.grid(row=0, column=1, sticky="nsew", padx=6)
+        self.hbars_chart = ChartCanvas(self.hbars_card.content, c, kind="hbar",
+                                       height=195)
+        self.hbars_chart.pack(fill="both", expand=True)
+
+        self.vbars_card = SectionCard(status_row, "هزینه به تفکیک پروژه", "◈", c, height=250)
+        self.vbars_card.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+        self.vbars_chart = ChartCanvas(self.vbars_card.content, c, kind="bar",
+                                       height=195)
+        self.vbars_chart.pack(fill="both", expand=True)
 
         self.income_charts = {}
-        specs = [("daily", "روند درآمد روزانه · ۳۰ روز", "line"),
-                 ("weekly", "روند درآمد هفتگی · ۱۲ هفته", "line"),
-                 ("monthly", "روند درآمد ماهانه · ۱۲ ماه", "line"),
+        specs = [("daily", "روند درآمد روزانه · ۳۰ روز", "area"),
+                 ("weekly", "روند درآمد هفتگی · ۱۲ هفته", "area"),
+                 ("monthly", "روند درآمد ماهانه · ۱۲ ماه", "area"),
                  ("yearly", "مقایسه درآمد سالانه", "bar")]
         for row_spec in (specs[:2], specs[2:]):
-            row = tk.Frame(p, bg=c["bg"])
+            row = tk.Frame(host, bg=c["bg"])
             row.pack(fill="x", pady=(0, TOKENS["space_md"]))
-            for index, (key, title, kind) in enumerate(row_spec):
+            for column in range(2):
+                row.columnconfigure(column, weight=1)
+            for column, (key, title, kind) in enumerate(row_spec):
                 card = SectionCard(row, title, "↗", c, height=285)
-                card.pack(side="right", fill="both", expand=True, padx=(0, 6) if index == 0 else (6, 0))
-                chart = RevenueChart(card.content, c, chart_type=kind)
+                card.grid(row=0, column=column, sticky="nsew",
+                          padx=(0, 6) if column == 0 else (6, 0))
+                chart = ChartCanvas(card.content, c, kind=kind, height=225)
                 chart.pack(fill="both", expand=True)
                 self.income_charts[key] = chart
 
-        lower = tk.Frame(p, bg=c["bg"])
-        lower.pack(fill="x", pady=(0, TOKENS["space_lg"]))
-        
-        self.hbars_card = SectionCard(lower, "ساعات کار تیم", "👷", c, height=285)
-        self.hbars_card.pack(side="right", fill="both", expand=True, padx=(0, 6))
-        self.hbars_canvas = tk.Canvas(self.hbars_card.content, height=235, bg=c["card"], highlightthickness=0)
-        self.hbars_canvas.pack(fill="both", expand=True)
-        
-        self.vbars_card = SectionCard(lower, "هزینه به تفکیک پروژه", "◈", c, height=285)
-        self.vbars_card.pack(side="right", fill="both", expand=True, padx=(6, 0))
-        self.vbars_canvas = tk.Canvas(self.vbars_card.content, height=235, bg=c["card"], highlightthickness=0)
-        self.vbars_canvas.pack(fill="both", expand=True)
-
-    def _action_button(self, parent, text, command, color):
-        button = tk.Label(parent, text=text, bg=color, fg="#FFFFFF", cursor="hand2",
-                          padx=13, pady=8, font=(TOKENS["font_family"], 9, "bold"))
+    def _action_button(self, parent, icon, fallback_text, command, color):
+        button = AnimatedButton(
+            parent, ACTION_ICONS.get(icon, icon), text=fallback_text,
+            command=command, size=(18, 18), bg=color, fg="#FFFFFF",
+            padx=10, pady=5,
+            font=ui_font(_family(self.colors), 9, "semibold"),
+        )
         button.pack(side="right", padx=4)
-        button.bind("<Button-1>", lambda event: command())
-        button.bind("<Enter>", lambda event: button.configure(relief="raised"))
-        button.bind("<Leave>", lambda event: button.configure(relief="flat"))
 
+    # ------------------------------------------------------------- refresh
     def refresh(self):
         try:
             stats = db_stats.get_summary()
@@ -301,25 +259,104 @@ class DashboardTab(ScrollableFrame):
         self._start_income_refresh()
 
     def _render_operational_stats(self, stats):
+        c = self.colors
         for widget in self.kpi_row.winfo_children():
             widget.destroy()
-        
-        entries = [("📁", "پروژه‌ها", stats["projects"], "پروژه ثبت‌شده", "#3867E8"),
-                   ("👥", "کاربران", stats["users"], "کاربر فعال", "#168CCB"),
-                   ("⏰", "ساعت کار", f"{stats['total_hours']:,.0f}", "ساعت ثبت‌شده", "#168A65"),
-                   ("💳", "هزینه‌ها", f"{stats['total_expenses']:,.0f}", "تومان", "#D84C5B"),
-                   ("📦", "ارزش مصالح", f"{stats['total_materials']:,.0f}", "تومان", "#E59A26"),
-                   ("⌛", "در انتظار", stats["pending_reports"]+stats["pending_expenses"], "مورد نیاز پیگیری", "#9B5DE5")]
-        
-        for args in entries:
-            StatCard(self.kpi_row, *args, self.colors).pack(side="right", fill="both", expand=True, padx=4)
-        
-        self._draw_gauges(stats)
+
+        entries = [
+            ("پروژه‌ها", stats["projects"], "پروژه ثبت‌شده", "◫", c["info"]),
+            ("کاربران", stats["users"], "کاربر فعال", "◉", c["accent"]),
+            ("ساعت کار", f"{stats['total_hours']:,.0f}", "ساعت ثبت‌شده", "◷", c["success"]),
+            ("هزینه‌ها", money_text(stats['total_expenses']), "هزینه‌های ثبت‌شده", "▽", c["danger"]),
+            ("ارزش مصالح", money_text(stats['total_materials']), "مصالح ثبت‌شده", "◈", c["warning"]),
+        ]
+        for column, (title, value, caption, icon, accent) in enumerate(entries):
+            card = KpiCard(self.kpi_row, c, title=title, value=value,
+                           caption=caption, icon=icon, accent=accent,
+                           series=[0, 0])
+            card.grid(row=0, column=column, sticky="nsew",
+                      padx=(0 if column == 4 else 6, 0))
+
         self._draw_line_chart()
         self._draw_pie_chart()
+        self._draw_expenses_donut()
         self._draw_hbars()
         self._draw_vbars()
+        self._render_project_status(stats)
 
+    # --------------------------------------------------------- project card
+    def _render_project_status(self, stats):
+        c = self.colors
+        family = _family(c)
+        for widget in self.status_body.winfo_children():
+            widget.destroy()
+
+        top = tk.Frame(self.status_body, bg=c["card"])
+        top.pack(fill="x", pady=(2, 8))
+
+        icon_holder = tk.Frame(top, bg=c["card"], width=54, height=54)
+        icon_holder.pack(side="right", padx=(0, 12))
+        icon_holder.pack_propagate(False)
+        try:
+            if self._status_icon_img is None:
+                from PIL import Image, ImageDraw
+                img_path = assets_dir() / "icon.png"
+                img = Image.open(img_path).convert("RGBA").resize((52, 52), Image.LANCZOS)
+                mask = Image.new("L", (52, 52), 0)
+                ImageDraw.Draw(mask).ellipse((0, 0, 51, 51), fill=255)
+                img.putalpha(mask)
+                self._status_icon_img = photo_image(img)
+            tk.Label(icon_holder, image=self._status_icon_img, bg=c["card"]).place(
+                relx=0.5, rely=0.5, anchor="center")
+        except Exception:
+            tk.Label(icon_holder, text="🏗", bg=soft_tint(c["info"], c),
+                     fg=c["text"], font=("Segoe UI Emoji", 20)).place(
+                relx=0.5, rely=0.5, anchor="center")
+
+        text_block = tk.Frame(top, bg=c["card"])
+        text_block.pack(side="right", fill="both", expand=True)
+        tk.Label(text_block, text=f"{stats['projects']:,} پروژه در جریان",
+                 bg=c["card"], fg=c["text"], anchor="e",
+                 font=fa(15, "bold")).pack(anchor="e")
+        pending = stats["pending_reports"] + stats["pending_expenses"]
+        tk.Label(text_block,
+                 text=f"{pending} مورد در انتظار تأیید — پیگیری لازم است",
+                 bg=c["card"], fg=c["muted"], anchor="e",
+                 font=fa(8, "regular")).pack(anchor="e", pady=(4, 0))
+
+        data = []
+        try:
+            data = [
+                (project_status_fa(label), value)
+                for label, value in db_stats.project_status_counts()
+            ]
+        except Exception:
+            data = []
+        total = sum(value for _, value in data) or 1
+        colors = c.get("chart") or [c["accent"]]
+        for index, (label, value) in enumerate(data[:5]):
+            color = colors[index % len(colors)]
+            row = tk.Frame(self.status_body, bg=c["card"])
+            row.pack(fill="x", pady=3)
+            tk.Label(row, text=str(value), bg=c["card"], fg=c["text"],
+                     font=mono(9, "semibold")).pack(side="left")
+            tk.Label(row, text=f"{value / total * 100:.0f}%", bg=c["card"],
+                     fg=c["muted"], font=fa(7, "regular")).pack(side="left", padx=6)
+
+            bar_host = tk.Frame(row, bg=c.get("surface_alt", c["bg"]), height=8)
+            bar_host.pack(side="right", fill="x", expand=True, padx=(6, 8))
+            bar_host.pack_propagate(False)
+            fill = tk.Frame(bar_host, bg=color)
+            fill.place(relx=1.0, rely=0, relwidth=max(.04, value / total),
+                       relheight=1, anchor="ne")
+            tk.Label(row, text=label, bg=c["card"], fg=c["text"], anchor="e",
+                     font=fa(8, "regular")).pack(side="right")
+
+        if not data:
+            tk.Label(self.status_body, text="هنوز پروژه‌ای ثبت نشده است", bg=c["card"],
+                     fg=c["muted"], font=fa(9, "regular")).pack(pady=10)
+
+    # -------------------------------------------------------------- income
     def _schedule_income_refresh(self):
         if self._destroyed or self._income_refresh_job is not None:
             return
@@ -337,12 +374,21 @@ class DashboardTab(ScrollableFrame):
     def _start_income_refresh(self):
         if self._destroyed or (self._income_thread and self._income_thread.is_alive()):
             return
+
         def load():
             try:
-                self._income_results.put((True, get_financial_dashboard()))
+                from electrocalc.auth import security
+                security.set_actor(getattr(self.app, "current_user", None))
+                try:
+                    result = get_financial_dashboard()
+                finally:
+                    security.clear_actor()
+                self._income_results.put((True, result))
             except Exception as exc:
                 self._income_results.put((False, str(exc)))
-        self._income_thread = threading.Thread(target=load, name="income-dashboard", daemon=True)
+
+        self._income_thread = threading.Thread(target=load, name="income-dashboard",
+                                               daemon=True)
         self._income_thread.start()
         self._poll_income_result()
 
@@ -360,13 +406,26 @@ class DashboardTab(ScrollableFrame):
         if not success:
             print(f"Income chart refresh failed: {result}")
             for chart in self.income_charts.values():
-                chart.set_series({"labels": [], "invoiced": [], "received": []})
+                chart.set_series([], [], animate=False)
             return
         for key, card in self.revenue_cards.items():
             summary = result["summary"][key]
             card.set_values(summary["invoiced"], summary["received"])
         for key, chart in self.income_charts.items():
-            chart.set_series(result[key])
+            payload = result.get(key) or {}
+            labels = payload.get("labels", [])
+            invoiced = payload.get("invoiced", [])
+            received = payload.get("received", [])
+            chart.set_series(
+                labels,
+                [
+                    {"name": "فاکتور‌شده", "values": invoiced,
+                     "color": self.colors["info"]},
+                    {"name": "وصول‌شده", "values": received,
+                     "color": self.colors["success"]},
+                ],
+                animate=False,
+            )
 
     def _on_destroy(self, event):
         if event.widget is not self:
@@ -381,51 +440,17 @@ class DashboardTab(ScrollableFrame):
                     pass
                 setattr(self, attr, None)
 
-    def _draw_gauges(self, stats):
-        canvas = self.gauges_canvas
-        canvas.delete("all")
-        canvas.update_idletasks()
-        height = 210
-        self._gauge_at(canvas, 75, height/2, 55, 72, "#168CCB", "پروژه‌ها", f"{stats['projects']} عدد")
-        self._gauge_at(canvas, 200, height/2, 55, 58, "#168A65", "کاربران", f"{stats['users']} نفر")
-        hours = stats["total_hours"]
-        self._gauge_at(canvas, 325, height/2, 55, min(hours, 100) if hours else 0, "#E59A26", "ساعات", f"{hours:,.0f}")
-
-    def _gauge_at(self, canvas, cx, cy, radius, percent, color, label, value_text):
-        p = self.colors
-        canvas.create_arc(cx-radius, cy-radius, cx+radius, cy+radius, start=90, extent=-359,
-                          outline=p["border"], width=10, style="arc")
-        if percent > 0:
-            canvas.create_arc(cx-radius, cy-radius, cx+radius, cy+radius, start=90,
-                              extent=-(percent/100)*360, outline=color, width=10, style="arc")
-        canvas.create_text(cx, cy-4, text=f"{percent:.0f}%", fill=p["text"], font=(TOKENS["font_family"], 13, "bold"))
-        canvas.create_text(cx, cy+12, text=value_text, fill=p["muted"], font=(TOKENS["font_family"], 8))
-        canvas.create_text(cx, cy+radius+14, text=label, fill=p["text"], font=(TOKENS["font_family"], 9, "bold"))
-
+    # -------------------------------------------------------------- charts
     def _draw_line_chart(self):
-        canvas = self.line_canvas
-        canvas.delete("all")
-        canvas.update_idletasks()
-        width, height = canvas.winfo_width() or 400, canvas.winfo_height() or 210
-        p = self.colors
         values = self._get_weekly_hours()
-        if not values or all(value == 0 for value in values):
-            self._empty(canvas, width, height, "هنوز داده‌ای برای نمایش")
-            return
-        left, right, top, bottom = 30, 15, 20, 35
-        graph_w, graph_h = width-left-right, height-top-bottom
-        maximum = max(values) or 1
-        for index in range(4):
-            y = top+graph_h*index/3
-            canvas.create_line(left, y, width-right, y, fill=p["border"], dash=(2, 4))
-        points = [(left+graph_w*i/max(1, len(values)-1), top+graph_h-value/maximum*graph_h)
-                  for i, value in enumerate(values)]
-        canvas.create_line([coord for point in points for coord in point], fill="#168CCB", width=2, smooth=True)
-        for x, y in points:
-            canvas.create_oval(x-3, y-3, x+3, y+3, fill=p["card"], outline="#168CCB", width=2)
-        for index, label in enumerate(("ش", "ی", "د", "س", "چ", "پ", "ج")):
-            x = left+graph_w*index/max(1, len(values)-1)
-            canvas.create_text(x, height-12, text=label, fill=p["muted"], font=(TOKENS["font_family"], 8))
+        labels = ["شنبه", "یکشنبه", "دوشنبه", "سه‌شنبه",
+                  "چهارشنبه", "پنجشنبه", "جمعه"]
+        self.line_chart.set_series(
+            labels,
+            [{"name": "ساعت کار", "values": values,
+              "color": self.colors["accent"], "area": True}],
+            animate=False,
+        )
 
     def _get_weekly_hours(self):
         try:
@@ -437,98 +462,60 @@ class DashboardTab(ScrollableFrame):
                 today = datetime.now().date()
                 values = []
                 for offset in range(6, -1, -1):
-                    day = today-timedelta(days=offset)
-                    cursor.execute("SELECT COALESCE(SUM(hours),0) AS s FROM timesheets WHERE work_date=?", (day.isoformat(),))
+                    day = today - timedelta(days=offset)
+                    cursor.execute(
+                        "SELECT COALESCE(SUM(hours),0) AS s FROM timesheets "
+                        "WHERE work_date=?", (day.isoformat(),),
+                    )
                     values.append(cursor.fetchone()["s"])
                 return values
             finally:
                 connection.close()
         except Exception:
-            return [0]*7
+            return [0] * 7
 
     def _draw_pie_chart(self):
-        canvas = self.pie_canvas
-        canvas.delete("all")
-        canvas.update_idletasks()
-        width, height, p = canvas.winfo_width() or 400, canvas.winfo_height() or 210, self.colors
-        data = db_stats.project_status_counts()
-        if not data:
-            self._empty(canvas, width, height, "هنوز پروژه‌ای ثبت نشده")
-            return
-        cx, cy, radius = 90, height/2, 70
-        total, start = sum(value for _, value in data) or 1, 90
-        for index, (label, value) in enumerate(data):
-            extent = value/total*360
-            canvas.create_arc(cx-radius, cy-radius, cx+radius, cy+radius, start=start-1,
-                              extent=-(extent-2), fill=CHART_COLORS[index%len(CHART_COLORS)],
-                              outline=p["card"], width=2)
-            start -= extent
-        inner = radius*.58
-        canvas.create_oval(cx-inner, cy-inner, cx+inner, cy+inner, fill=p["card"], outline="")
-        canvas.create_text(cx, cy-8, text=str(total), fill=p["text"], font=(TOKENS["font_family"], 18, "bold"))
-        canvas.create_text(cx, cy+12, text="پروژه", fill=p["muted"], font=(TOKENS["font_family"], 8))
-        lx, ly = cx+radius+15, cy-len(data)*14
-        for index, (label, value) in enumerate(data):
-            color = CHART_COLORS[index%len(CHART_COLORS)]
-            canvas.create_oval(lx, ly+2, lx+10, ly+12, fill=color, outline="")
-            canvas.create_text(lx+16, ly+7, text=f"{label} ({value})", fill=p["text"],
-                               font=(TOKENS["font_family"], 9), anchor="w")
-            ly += 22
+        try:
+            data = [
+                (project_status_fa(label), value)
+                for label, value in db_stats.project_status_counts()
+            ]
+        except Exception:
+            data = []
+        self.pie_chart.set_donut(data, center_label="پروژه", animate=False)
+
+    def _draw_expenses_donut(self):
+        try:
+            data = db_stats.expenses_per_project()[:6]
+        except Exception:
+            data = []
+        self.donut_chart.set_donut(data, center_label="هزینه", animate=False)
 
     def _draw_hbars(self):
-        canvas = self.hbars_canvas
-        canvas.delete("all")
-        canvas.update_idletasks()
-        width, p = canvas.winfo_width() or 400, self.colors
-        data = db_stats.hours_per_engineer()
-        if not data:
-            self._empty(canvas, width, canvas.winfo_height() or 260, "هنوز ساعت کاری ثبت نشده")
-            return
-        maximum = max((value for _, value in data), default=0) or 1
-        pad, name_width, value_width, row_height, bar_height = 12, 90, 55, 30, 14
-        left, right = pad+value_width, width-name_width-pad
-        for index, (name, value) in enumerate(data[:8]):
-            y = pad+index*row_height
-            canvas.create_text(width-pad, y+bar_height/2, text=name, anchor="e", fill=p["text"],
-                               font=(TOKENS["font_family"], 9, "bold"))
-            canvas.create_rectangle(left, y+2, right, y+2+bar_height, fill=p["bg"], outline="")
-            bar_width = value/maximum*(right-left)
-            color = CHART_COLORS[index%len(CHART_COLORS)]
-            canvas.create_rectangle(right-bar_width, y+2, right, y+2+bar_height, fill=color, outline="")
-            canvas.create_text(pad+value_width-8, y+bar_height/2+2, text=f"{value:,.0f}h", anchor="e",
-                               fill=color, font=(TOKENS["font_family"], 9, "bold"))
+        try:
+            data = db_stats.hours_per_engineer()[:6]
+        except Exception:
+            data = []
+        self.hbars_chart.set_series(
+            [name for name, _ in data],
+            [{"name": "ساعت", "values": [value for _, value in data],
+              "color": self.colors["info"]}],
+            animate=False,
+        )
 
     def _draw_vbars(self):
-        canvas = self.vbars_canvas
-        canvas.delete("all")
-        canvas.update_idletasks()
-        width, height, p = canvas.winfo_width() or 400, canvas.winfo_height() or 260, self.colors
-        data = db_stats.expenses_per_project()[:6]
-        if not data:
-            self._empty(canvas, width, height, "هنوز هزینه‌ای ثبت نشده")
-            return
-        maximum = max((value for _, value in data), default=0) or 1
-        left, right, top, bottom = 40, 15, 25, 50
-        graph_h, graph_w, baseline = height-top-bottom, width-left-right, height-bottom
-        slot, bar_width = graph_w/len(data), graph_w/len(data)*.5
-        for index in range(4):
-            y = top+graph_h*index/3
-            canvas.create_line(left, y, width-right, y, fill=p["border"], dash=(2, 4))
-        for index, (label, value) in enumerate(data):
-            center = left+slot*(index+.5)
-            bar_height = value/maximum*graph_h
-            color = CHART_COLORS[index%len(CHART_COLORS)]
-            canvas.create_rectangle(center-bar_width/2, baseline-bar_height, center+bar_width/2, baseline,
-                                    fill=color, outline="")
-            canvas.create_text(center, baseline-bar_height-8, text=f"{value:,.0f}", fill=color,
-                               font=(TOKENS["font_family"], 8, "bold"))
-            short = label[:10]+"…" if len(label)>10 else label
-            canvas.create_text(center, baseline+14, text=short, fill=p["muted"], font=(TOKENS["font_family"], 8))
+        try:
+            data = db_stats.expenses_per_project()[:6]
+        except Exception:
+            data = []
+        self.vbars_chart.set_series(
+            [label for label, _ in data],
+            [{"name": "هزینه", "values": [value for _, value in data],
+              "color": self.colors["warning"]}],
+            animate=False,
+        )
 
-    def _empty(self, canvas, width, height, text):
-        canvas.create_text(width/2, height/2, text=f"📭  {text}", fill=self.colors["muted"],
-                           font=(TOKENS["font_family"], 10))
-
+    # ------------------------------------------------------------- exports
     def export_excel(self):
         try:
             from electrocalc.core import export
@@ -537,15 +524,20 @@ class DashboardTab(ScrollableFrame):
             statuses = db_stats.project_status_counts()
             expenses = db_stats.expenses_per_project()
             headers = ["شاخص", "مقدار"]
-            rows = [("تعداد پروژه‌ها", stats["projects"]), ("تعداد کاربران", stats["users"]),
+            rows = [("تعداد پروژه‌ها", stats["projects"]),
+                    ("تعداد کاربران", stats["users"]),
                     ("مجموع ساعات کار", f"{stats['total_hours']:,.2f}"),
                     ("مجموع هزینه‌ها (تومان)", f"{stats['total_expenses']:,.0f}"),
                     ("مجموع مصالح (تومان)", f"{stats['total_materials']:,.0f}"),
-                    ("در انتظار تأیید", stats["pending_reports"]+stats["pending_expenses"]),
+                    ("در انتظار تأیید",
+                     stats["pending_reports"] + stats["pending_expenses"]),
                     ("—", "—"), ("ساعات کار مهندسان", "—")]
             rows.extend((f"  {name}", f"{value:,.2f} ساعت") for name, value in hours)
             rows.extend([("—", "—"), ("وضعیت پروژه‌ها", "—")])
-            rows.extend((f"  {name}", value) for name, value in statuses)
+            rows.extend(
+                (f"  {project_status_fa(name)}", value)
+                for name, value in statuses
+            )
             rows.extend([("—", "—"), ("هزینه هر پروژه (تومان)", "—")])
             rows.extend((f"  {name}", f"{value:,.0f}") for name, value in expenses)
             path = export.export_to_excel(headers, rows, title="داشبورد مدیریتی")

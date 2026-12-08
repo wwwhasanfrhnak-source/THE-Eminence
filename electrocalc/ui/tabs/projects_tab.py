@@ -8,6 +8,9 @@ from datetime import datetime
 
 from electrocalc.config import constants as C
 from electrocalc.core import projects as proj
+from electrocalc.ui.design_system import fit_dialog, icon_button, pill_button
+from electrocalc.ui.labels import project_status_fa
+from electrocalc.ui.premium_components import PageHeader, harmonize_dialog
 from electrocalc.ui.scrollable_frame import ScrollableFrame
 
 
@@ -18,36 +21,36 @@ class ProjectsTab(ScrollableFrame):
         self.build_ui()
         self.refresh()
 
-    def _is_admin(self):
-        return (self.app.current_user
-                and self.app.current_user["role"] == "admin")
+    def _can_see_all(self):
+        return self._can("projects.edit")
+
+    def _can(self, permission):
+        if not self.app.current_user:
+            return False
+        from electrocalc.auth import permissions as perms_module
+        return perms_module.has_permission(self.app.current_user, permission)
 
     def build_ui(self):
         parent = self.inner
 
-        ttk.Label(parent, text="📁  پروژه‌ها", font=C.FONT_TITLE,
-                  foreground=C.COLOR_HEADER_BG).pack(anchor="w", pady=(0, 6))
-        ttk.Label(parent, text="ساخت، ویرایش و مدیریت پروژه‌های مشترک",
-                  font=C.FONT_BODY, foreground=C.COLOR_MUTED).pack(anchor="w", pady=(0, 15))
+        header = PageHeader(parent, self.app.palette, title="پروژه‌ها",
+                            subtitle="ساخت، ویرایش و مدیریت پروژه‌های مشترک", eyebrow="مدیریت پروژه")
+        header.pack(fill="x", pady=(0, 14))
 
         toolbar = ttk.Frame(parent)
         toolbar.pack(fill="x", pady=(0, 15))
 
-        if self._is_admin():
-            ttk.Button(toolbar, text="+ پروژه جدید",
-                       command=self._new).pack(side="left")
-            ttk.Button(toolbar, text="✏️ ویرایش",
-                       command=self._edit).pack(side="left", padx=5)
-            ttk.Button(toolbar, text="👥 اعضا",
-                       command=self._edit_members).pack(side="left")
-            ttk.Button(toolbar, text="🗑 حذف",
-                       command=self._delete).pack(side="left", padx=5)
-        else:
-            ttk.Button(toolbar, text="+ پروژه جدید",
-                       command=self._new).pack(side="left")
+        if self._can("projects.create"):
+            icon_button(toolbar, "add", self._new).pack(side="left")
+        if self._can("projects.edit"):
+            icon_button(toolbar, "edit", self._edit).pack(side="left", padx=5)
+        if self._can("projects.members"):
+            icon_button(toolbar, "permissions", self._edit_members).pack(
+                side="left", padx=5)
+        if self._can("projects.delete"):
+            icon_button(toolbar, "delete", self._delete).pack(side="left", padx=5)
 
-        ttk.Button(toolbar, text="🔄 بروزرسانی",
-                   command=self.refresh).pack(side="left", padx=5)
+        icon_button(toolbar, "refresh", self.refresh).pack(side="left", padx=5)
 
         search_frame = ttk.Frame(parent)
         search_frame.pack(fill="x", pady=(0, 10))
@@ -81,7 +84,7 @@ class ProjectsTab(ScrollableFrame):
             self.tree.delete(item)
         search = self.search_var.get().strip()
 
-        if self._is_admin():
+        if self._can_see_all():
             projects = proj.list_projects(search)
         else:
             username = (self.app.current_user["username"]
@@ -89,7 +92,7 @@ class ProjectsTab(ScrollableFrame):
             projects = proj.list_projects_for_user(username, search)
 
         for p in projects:
-            status_fa = proj.STATUS_FA.get(p["status"], p["status"])
+            status_fa = project_status_fa(p["status"])
             m = proj.count_members(p["id"])
             self.tree.insert("", "end", values=(
                 p["id"], p["name"], p["customer"] or "-",
@@ -103,23 +106,35 @@ class ProjectsTab(ScrollableFrame):
         return int(self.tree.item(sel[0], "values")[0])
 
     def _new(self):
+        if not self._can("projects.create"):
+            messagebox.showerror("دسترسی", "مجوز ساخت پروژه را ندارید.")
+            return
         ProjectDialog(self.winfo_toplevel(), on_done=self.refresh,
                       created_by=(self.app.current_user["username"]
                                   if self.app.current_user else ""))
 
     def _edit(self):
+        if not self._can("projects.edit"):
+            messagebox.showerror("دسترسی", "مجوز ویرایش پروژه را ندارید.")
+            return
         pid = self._selected_id()
         if not pid:
             return
         ProjectDialog(self.winfo_toplevel(), on_done=self.refresh, project_id=pid)
 
     def _edit_members(self):
+        if not self._can("projects.members"):
+            messagebox.showerror("دسترسی", "مجوز مدیریت اعضا را ندارید.")
+            return
         pid = self._selected_id()
         if not pid:
             return
         MembersDialog(self.winfo_toplevel(), pid, on_done=self.refresh)
 
     def _delete(self):
+        if not self._can("projects.delete"):
+            messagebox.showerror("دسترسی", "مجوز حذف پروژه را ندارید.")
+            return
         pid = self._selected_id()
         if not pid:
             return
@@ -130,6 +145,9 @@ class ProjectsTab(ScrollableFrame):
 
     # ⭐ متدهای خروجی — برای وقتی که از هدر فراخوانی می‌شن
     def export_excel(self):
+        if not self._can("projects.export"):
+            messagebox.showerror("دسترسی", "مجوز خروجی پروژه را ندارید.")
+            return
         try:
             headers = ["نام پروژه", "مشتری", "وضعیت", "شروع", "اعضا"]
             rows = []
@@ -154,6 +172,9 @@ class ProjectsTab(ScrollableFrame):
             messagebox.showerror("خطا", str(e))
 
     def export_pdf(self):
+        if not self._can("projects.export"):
+            messagebox.showerror("دسترسی", "مجوز خروجی پروژه را ندارید.")
+            return
         try:
             headers = ["نام پروژه", "مشتری", "وضعیت", "شروع", "اعضا"]
             rows = []
@@ -188,11 +209,12 @@ class ProjectDialog:
 
         self.win = tk.Toplevel(parent)
         self.win.title("پروژه جدید" if not project_id else "ویرایش پروژه")
-        self.win.geometry("520x700")
+        fit_dialog(self.win, 520, 700, parent)
         self.win.configure(bg=C.COLOR_BG)
         self.win.transient(parent)
         self.win.grab_set()
         self._build_ui()
+        harmonize_dialog(self.win)
         if project_id:
             self._load()
 
@@ -280,9 +302,9 @@ class ProjectDialog:
 
         btns = tk.Frame(self.win, bg=C.COLOR_BG)
         btns.pack(pady=15)
-        ttk.Button(btns, text="ذخیره", command=self._save).pack(
+        pill_button(btns, "ذخیره", command=self._save).pack(
             side="left", padx=5, ipadx=20, ipady=4)
-        ttk.Button(btns, text="انصراف", command=self.win.destroy).pack(
+        pill_button(btns, "انصراف", command=self.win.destroy).pack(
             side="left", padx=5, ipadx=20, ipady=4)
 
     def _load_users(self):
@@ -366,11 +388,12 @@ class MembersDialog:
 
         self.win = tk.Toplevel(parent)
         self.win.title(f"اعضای پروژه: {p['name']}")
-        self.win.geometry("460x520")
+        fit_dialog(self.win, 460, 520, parent)
         self.win.configure(bg=C.COLOR_BG)
         self.win.transient(parent)
         self.win.grab_set()
         self._build_ui(p)
+        harmonize_dialog(self.win)
 
     def _build_ui(self, project):
         tk.Label(self.win, text="👥  اعضای پروژه",
@@ -407,13 +430,13 @@ class MembersDialog:
 
         btns = tk.Frame(self.win, bg=C.COLOR_BG)
         btns.pack(pady=15)
-        ttk.Button(btns, text="💾 ذخیره", command=self._save).pack(
+        pill_button(btns, "ذخیره", command=self._save).pack(
             side="left", padx=5, ipadx=20, ipady=4)
-        ttk.Button(btns, text="✅ همه", command=self._select_all).pack(
-            side="left", padx=5, ipadx=15, ipady=4)
-        ttk.Button(btns, text="❌ هیچ‌کدام", command=self._clear_all).pack(
-            side="left", padx=5, ipadx=15, ipady=4)
-        ttk.Button(btns, text="انصراف", command=self.win.destroy).pack(
+        icon_button(btns, "approve", self._select_all).pack(
+            side="left", padx=5)
+        icon_button(btns, "reject", self._clear_all).pack(
+            side="left", padx=5)
+        pill_button(btns, "انصراف", command=self.win.destroy).pack(
             side="left", padx=5, ipadx=20, ipady=4)
 
     def _select_all(self):

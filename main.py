@@ -1,12 +1,14 @@
 """نقطه ورود برنامه THE Eminence."""
 
+import os
 import sys
 import traceback
-from pathlib import Path
 from datetime import datetime
 import ctypes
 import tkinter as tk
 from tkinter import messagebox
+
+from electrocalc.utils.paths import assets_dir, data_dir
 
 
 # ========================================================
@@ -73,12 +75,7 @@ if False:
 # ========================================================
 def _log_error(exc_type, exc_value, exc_tb):
     try:
-        if getattr(sys, "frozen", False):
-            base = Path(sys.executable).parent
-        else:
-            base = Path(__file__).parent
-
-        err_file = base / "error.log"
+        err_file = data_dir() / "error.log"
 
         with open(err_file, "a", encoding="utf-8") as f:
             f.write("=" * 60 + "\n")
@@ -107,30 +104,43 @@ except Exception:
     pass
 
 
-def get_base_dir():
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).parent
-    return Path(__file__).parent
+# ========================================================
+# Auto-update (apply a previously prepared package)
+# ========================================================
+def _apply_pending_update_on_start():
+    """اعمال بسته آماده‌شده قبل از ایمپورت UI؛ خطا مانع اجرای برنامه نمی‌شود."""
+    try:
+        from electrocalc.core.updater import apply_pending_update
+        result = apply_pending_update()
+    except Exception as e:
+        _log_error(type(e), e, e.__traceback__)
+        return
+
+    if result and result.get("restart_required"):
+        try:
+            os.execv(sys.executable, [sys.executable, *sys.argv])
+        except Exception as e:
+            _log_error(type(e), e, e.__traceback__)
 
 
 # ========================================================
 # Splash
 # ========================================================
 def show_splash():
-    base = get_base_dir()
+    base = assets_dir()
 
     splash = tk.Tk()
     splash.overrideredirect(True)
     splash.attributes("-topmost", True)
 
     try:
-        ico = base / "assets" / "icon.ico"
+        ico = base / "icon.ico"
         if ico.exists():
             splash.iconbitmap(str(ico))
     except Exception:
         pass
 
-    splash_img = base / "assets" / "splash.png"
+    splash_img = base / "splash.png"
 
     if splash_img.exists():
         try:
@@ -184,12 +194,12 @@ def show_splash():
         canvas.create_line(0, i, w, i, fill=f"#{r:02x}{g:02x}{b:02x}")
 
     canvas.create_text(w // 2, 105, text="⚡",
-                       fill="white", font=("Segoe UI", 72))
+                       fill="white", font=("Segoe UI Emoji", 72))
     canvas.create_text(w // 2, 210, text="THE Eminence",
-                       fill="white", font=("Segoe UI", 26, "bold"))
+                       fill="white", font=("Inter", 26, "bold"))
     canvas.create_text(w // 2, 240,
                        text="Professional Electrical Calculator",
-                       fill="#e0e7ff", font=("Segoe UI", 10))
+                       fill="#e0e7ff", font=("Inter", 10))
 
     splash.after(1800, splash.destroy)
     splash.mainloop()
@@ -199,6 +209,14 @@ def show_splash():
 # Main
 # ========================================================
 def main():
+    _apply_pending_update_on_start()
+
+    try:
+        from electrocalc.ui.ctk_ui import register_bundled_fonts
+        register_bundled_fonts()
+    except Exception as e:
+        _log_error(type(e), e, e.__traceback__)
+
     try:
         show_splash()
     except Exception as e:
@@ -214,24 +232,35 @@ def main():
 
     try:
         from electrocalc.ui.login_window import LoginWindow
-        login = LoginWindow()
-        user = login.run()
-    except Exception as e:
-        _log_error(type(e), e, e.__traceback__)
-        messagebox.showerror("خطا", f"Login:\n{e}")
-        return
-
-    if not user:
-        return
-    # اگر user برگشت، خودکار برو به برنامه اصلی
-
-    try:
         from electrocalc.ui.main_window import MainWindow
-        app = MainWindow(current_user=user)
-        app.run()
     except Exception as e:
         _log_error(type(e), e, e.__traceback__)
-        messagebox.showerror("خطا", f"اجرا:\n{e}")
+        messagebox.showerror("خطا", f"بارگذاری:\n{e}")
+        return
+
+    while True:
+        try:
+            login = LoginWindow()
+            user = login.run()
+        except Exception as e:
+            _log_error(type(e), e, e.__traceback__)
+            messagebox.showerror("خطا", f"Login:\n{e}")
+            return
+
+        if not user:
+            return
+
+        try:
+            app = MainWindow(current_user=user)
+            app.run()
+        except Exception as e:
+            _log_error(type(e), e, e.__traceback__)
+            messagebox.showerror("خطا", f"اجرا:\n{e}")
+            return
+
+        # قفل خودکار: برگشت به صفحه ورود؛ بستن عادی: خروج
+        if not getattr(app, "locked_out", False):
+            return
 
 
 if __name__ == "__main__":

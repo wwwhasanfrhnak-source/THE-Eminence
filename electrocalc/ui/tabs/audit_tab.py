@@ -6,6 +6,8 @@ from datetime import datetime
 
 from electrocalc.config import constants as C
 from electrocalc.core import audit as audit_module
+from electrocalc.ui.design_system import icon_button, refresh_button
+from electrocalc.ui.premium_components import PageHeader
 from electrocalc.ui.scrollable_frame import ScrollableFrame
 
 
@@ -19,12 +21,9 @@ class AuditTab(ScrollableFrame):
     def build_ui(self):
         p = self.inner
 
-        ttk.Label(p, text="📝  ثبت فعالیت‌ها",
-                  font=C.FONT_TITLE,
-                  foreground=C.COLOR_HEADER_BG).pack(anchor="w", pady=(0, 6))
-        ttk.Label(p, text="تاریخچه همه کارهای انجام‌شده در برنامه",
-                  font=C.FONT_BODY,
-                  foreground=C.COLOR_MUTED).pack(anchor="w", pady=(0, 15))
+        header = PageHeader(p, self.app.palette, title="ثبت فعالیت‌ها",
+                            subtitle="تاریخچه همه کارهای انجام‌شده در برنامه", eyebrow="ردیابی")
+        header.pack(fill="x", pady=(0, 14))
 
         # ===== فیلترها =====
         filters = ttk.LabelFrame(p, text="🔍 فیلترها", padding=12)
@@ -63,12 +62,9 @@ class AuditTab(ScrollableFrame):
         btns = ttk.Frame(p)
         btns.pack(fill="x", pady=(0, 10))
 
-        ttk.Button(btns, text="🔄 بروزرسانی",
-                   command=self.refresh).pack(side="left")
-        ttk.Button(btns, text="🗑 پاک کردن همه لاگ‌ها",
-                   command=self._clear_all).pack(side="left", padx=8)
-        ttk.Button(btns, text="🧹 حذف قدیمی‌تر از ۳۰ روز",
-                   command=self._cleanup).pack(side="left")
+        refresh_button(btns, self.refresh).pack(side="left")
+        icon_button(btns, "clear", self._clear_all).pack(side="left", padx=8)
+        icon_button(btns, "delete", self._cleanup).pack(side="left")
 
         # ===== جدول =====
         cols = ("id", "time", "user", "action", "obj", "desc")

@@ -1,6 +1,7 @@
 """قاب پایه قابل اسکرول — با اعمال زنده سرعت و حالت."""
 
 import tkinter as tk
+import weakref
 from tkinter import ttk
 
 
@@ -14,6 +15,30 @@ SCROLL_TOUCH = "touch"
 # ⭐ متغیرهای سراسری — برای اعمال زنده
 _current_speed = 0.5
 _current_mode = "always"
+
+# قاب‌های اسکرول فعال و ریشه‌هایی که شنونده‌ی چرخ ماوس دارند
+_FRAMES = weakref.WeakSet()
+_DISPATCHER_ROOTS = weakref.WeakSet()
+
+# ویجت‌هایی که خودشان با چرخ ماوس اسکرول می‌شوند
+_NATIVE_SCROLL = {"Text", "Listbox", "Treeview"}
+
+
+def _dispatch_wheel(event):
+    """چرخ ماوس را به قاب اسکرولی که زیر نشانگر است می‌رساند."""
+    current = getattr(event, "widget", None)
+    if current is None:
+        return
+    while current is not None:
+        try:
+            if current.winfo_class() in _NATIVE_SCROLL:
+                return
+        except tk.TclError:
+            return
+        if current in _FRAMES:
+            current._on_mousewheel(event)
+            return
+        current = getattr(current, "master", None)
 
 
 def _load_from_db():
@@ -63,18 +88,42 @@ class ScrollableFrame(ttk.Frame):
         self._mode = get_scroll_mode()
         self._scrollbar = None
         self._drag_data = {"y": 0, "x": 0, "scrolling": False}
+        self._initial_view_done = False
+        self._install_dispatcher()
         self._build_scrollable()
+        _FRAMES.add(self)
+        self.bind("<Destroy>", self._on_destroy, add="+")
+
+    def _install_dispatcher(self):
+        root = self.winfo_toplevel()
+        if root in _DISPATCHER_ROOTS:
+            return
+        _DISPATCHER_ROOTS.add(root)
+        for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            try:
+                root.bind_all(sequence, _dispatch_wheel, add="+")
+            except tk.TclError:
+                _DISPATCHER_ROOTS.discard(root)
+                return
+        root.bind("<Destroy>", lambda e: _DISPATCHER_ROOTS.discard(root), add="+")
+
+    def _on_destroy(self, event):
+        if event.widget is self:
+            _FRAMES.discard(self)
 
     def _build_scrollable(self):
-        if self._bg:
-            container = tk.Frame(self, bg=self._bg)
-        else:
-            container = tk.Frame(self)
+        try:
+            from electrocalc.config import constants as C
+            page_bg = C.COLOR_BG
+        except Exception:
+            page_bg = "#F4F1EA"
+        surface_bg = self._bg or page_bg
+
+        container = tk.Frame(self, bg=surface_bg)
         container.pack(fill="both", expand=True)
 
-        canvas_kw = {"highlightthickness": 0, "borderwidth": 0}
-        if self._bg:
-            canvas_kw["bg"] = self._bg
+        canvas_kw = {"highlightthickness": 0, "borderwidth": 0,
+                     "bg": surface_bg}
         self.canvas = tk.Canvas(container, **canvas_kw)
 
         if self._mode == SCROLL_ALWAYS:
@@ -87,7 +136,7 @@ class ScrollableFrame(ttk.Frame):
             self._scrollbar = tk.Scrollbar(
                 container, orient="vertical",
                 command=self.canvas.yview,
-                width=6, troughcolor="#e5e7eb",
+                width=6, troughcolor=surface_bg,
                 bg="#9ca3af", activebackground="#6b7280",
                 borderwidth=0, highlightthickness=0, relief="flat",
             )
@@ -117,22 +166,29 @@ class ScrollableFrame(ttk.Frame):
             self.inner = tk.Frame(self.canvas, padx=self._pad, pady=self._pad,
                                    bg=self._bg)
         else:
-            self.inner = ttk.Frame(self.canvas, padding=self._pad)
+            self.inner = ttk.Frame(self.canvas, padding=self._pad,
+                                    style="Page.TFrame")
 
         self.canvas_window = self.canvas.create_window(
             (0, 0), window=self.inner, anchor="nw")
 
         self.inner.bind("<Configure>", self._on_inner_config)
         self.canvas.bind("<Configure>", self._on_canvas_config)
-
-        self.canvas.bind("<MouseWheel>", self._on_mousewheel, add="+")
-        self.inner.bind("<MouseWheel>", self._on_mousewheel, add="+")
-        self.canvas.bind("<Button-4>", self._on_mousewheel, add="+")
-        self.canvas.bind("<Button-5>", self._on_mousewheel, add="+")
+        self.after(60, self._reset_initial_view)
 
         if self._mode == SCROLL_TOUCH:
             self._bind_touch(self.canvas)
             self._bind_touch(self.inner)
+
+    def _reset_initial_view(self):
+        """تب تازه‌ساخته‌شده همیشه از بالای محتوا باز شود."""
+        if self._initial_view_done:
+            return
+        self._initial_view_done = True
+        try:
+            self.canvas.yview_moveto(0)
+        except tk.TclError:
+            pass
 
     def _on_mousewheel(self, event):
         try:

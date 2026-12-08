@@ -1,6 +1,7 @@
 """منطق مدیریت انبار."""
 
 from datetime import datetime
+from electrocalc.auth import security
 from electrocalc.data.database import get_connection
 
 
@@ -23,6 +24,7 @@ CATEGORIES = [
 def create_item(name, category="", unit="عدد", quantity=0,
                 min_quantity=0, purchase_price=0, sale_price=0,
                 supplier="", location="", description=""):
+    security.require("warehouse.create")
     if not name.strip():
         raise ValueError("نام کالا الزامی است.")
 
@@ -39,7 +41,10 @@ def create_item(name, category="", unit="عدد", quantity=0,
               purchase_price, sale_price, supplier, location,
               description, datetime.now().isoformat()))
         conn.commit()
-        return cur.lastrowid
+        item_id = cur.lastrowid
+        security.audit("create", "warehouse_item", item_id,
+                       f"ثبت کالای انبار {name.strip()}")
+        return item_id
     finally:
         conn.close()
 
@@ -47,6 +52,7 @@ def create_item(name, category="", unit="عدد", quantity=0,
 def update_item(item_id, name, category="", unit="عدد", quantity=0,
                 min_quantity=0, purchase_price=0, sale_price=0,
                 supplier="", location="", description=""):
+    security.require("warehouse.edit")
     if not name.strip():
         raise ValueError("نام کالا الزامی است.")
 
@@ -64,12 +70,17 @@ def update_item(item_id, name, category="", unit="عدد", quantity=0,
               purchase_price, sale_price, supplier, location,
               description, datetime.now().isoformat(), item_id))
         conn.commit()
-        return cur.rowcount > 0
+        changed = cur.rowcount > 0
+        if changed:
+            security.audit("update", "warehouse_item", item_id,
+                           f"ویرایش کالای انبار {name.strip()}")
+        return changed
     finally:
         conn.close()
 
 
 def list_items(search="", category=None, low_stock_only=False):
+    security.require("warehouse.view")
     conn = get_connection()
     cur = conn.cursor()
     query = "SELECT * FROM warehouse WHERE 1=1"
@@ -94,6 +105,7 @@ def list_items(search="", category=None, low_stock_only=False):
 
 
 def get_item(item_id):
+    security.require("warehouse.view")
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("SELECT * FROM warehouse WHERE id = ?", (item_id,))
@@ -103,14 +115,26 @@ def get_item(item_id):
 
 
 def delete_item(item_id):
+    security.require("warehouse.delete")
     conn = get_connection()
     cur = conn.cursor()
     try:
-        cur.execute("DELETE FROM warehouse_transactions WHERE warehouse_id = ?",
-                    (item_id,))
+        cur.execute(
+            "SELECT COUNT(*) AS c FROM warehouse_transactions "
+            "WHERE warehouse_id = ?",
+            (item_id,),
+        )
+        if cur.fetchone()["c"]:
+            raise ValueError(
+                "کالای دارای گردش انبار حذف نمی‌شود؛ سابقه تراکنش باید حفظ شود."
+            )
         cur.execute("DELETE FROM warehouse WHERE id = ?", (item_id,))
         conn.commit()
-        return cur.rowcount > 0
+        changed = cur.rowcount > 0
+        if changed:
+            security.audit("delete", "warehouse_item", item_id,
+                           f"حذف کالای انبار {item_id}")
+        return changed
     finally:
         conn.close()
 
@@ -123,6 +147,8 @@ def add_transaction(item_id, trans_type, quantity, unit_price=0,
     """
     trans_type: in (ورود) | out (خروج)
     """
+    security.require("warehouse.stock_in" if trans_type == "in"
+                     else "warehouse.stock_out")
     if trans_type not in ("in", "out"):
         raise ValueError("نوع تراکنش باید in یا out باشد.")
     if quantity <= 0:
@@ -131,6 +157,15 @@ def add_transaction(item_id, trans_type, quantity, unit_price=0,
     conn = get_connection()
     cur = conn.cursor()
     try:
+        cur.execute("SELECT quantity FROM warehouse WHERE id = ?", (item_id,))
+        item = cur.fetchone()
+        if item is None:
+            raise ValueError("کالا پیدا نشد.")
+        if unit_price < 0:
+            raise ValueError("قیمت نمی‌تواند منفی باشد.")
+        if trans_type == "out" and quantity > (item["quantity"] or 0):
+            raise ValueError("موجودی نمی‌تواند منفی شود.")
+
         # ذخیره تراکنش
         cur.execute("""
             INSERT INTO warehouse_transactions
@@ -159,12 +194,19 @@ def add_transaction(item_id, trans_type, quantity, unit_price=0,
             """, (quantity, datetime.now().isoformat(), item_id))
 
         conn.commit()
-        return cur.lastrowid
+        trans_id = cur.lastrowid
+        security.audit(
+            "stock_in" if trans_type == "in" else "stock_out",
+            "warehouse_item", item_id,
+            f"{'ورود' if trans_type == 'in' else 'خروج'} {quantity} عدد",
+        )
+        return trans_id
     finally:
         conn.close()
 
 
 def list_transactions(item_id=None, trans_type=None, limit=500):
+    security.require("warehouse.view")
     conn = get_connection()
     cur = conn.cursor()
     query = """
@@ -193,6 +235,7 @@ def list_transactions(item_id=None, trans_type=None, limit=500):
 
 def delete_transaction(trans_id):
     """حذف تراکنش + برگشت موجودی."""
+    security.require("warehouse.manage")
     conn = get_connection()
     cur = conn.cursor()
     try:
@@ -204,6 +247,13 @@ def delete_transaction(trans_id):
 
         # برگشت موجودی
         if row["type"] == "in":
+            cur.execute(
+                "SELECT quantity FROM warehouse WHERE id = ?",
+                (row["warehouse_id"],),
+            )
+            current = cur.fetchone()
+            if current is None or current["quantity"] < row["quantity"]:
+                raise ValueError("موجودی نمی‌تواند منفی شود.")
             cur.execute("""
                 UPDATE warehouse SET quantity = quantity - ?
                 WHERE id = ?
@@ -217,6 +267,8 @@ def delete_transaction(trans_id):
         cur.execute("DELETE FROM warehouse_transactions WHERE id = ?",
                     (trans_id,))
         conn.commit()
+        security.audit("delete", "warehouse_transaction", trans_id,
+                       f"حذف تراکنش انبار {trans_id}")
         return True
     finally:
         conn.close()
@@ -226,6 +278,7 @@ def delete_transaction(trans_id):
 # آمار
 # ========================================================
 def get_stats():
+    security.require("warehouse.reports_view")
     conn = get_connection()
     cur = conn.cursor()
 
@@ -261,6 +314,13 @@ def get_stats():
 def notify_low_stock():
     """اعلان به مدیرها برای کالاهای کم."""
     try:
+        from electrocalc.core import settings as app_settings
+        if app_settings.get_setting("notify_low_stock", "1") != "1":
+            return
+    except Exception:
+        pass
+
+    try:
         conn = get_connection()
         cur = conn.cursor()
         cur.execute("""
@@ -281,6 +341,7 @@ def notify_low_stock():
                 message=f"موجودی: {r['quantity']} {r['unit']} — "
                         f"حداقل: {r['min_quantity']} {r['unit']}",
                 category="warning",
+                permission="warehouse.edit",
             )
     except Exception:
         pass

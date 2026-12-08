@@ -2,6 +2,7 @@
 
 from datetime import datetime
 
+from electrocalc.auth import security
 from electrocalc.data.database import get_connection
 
 
@@ -37,6 +38,10 @@ def _save_session_as_timesheet(cur, session_row, end_dt):
 
 def start_session(username, project_id=None):
     """شروع جلسه جدید. جلسات معلق قبلی رو خودکار می‌بنده."""
+    security.require("timer.use")
+    actor = security.actor_username()
+    if actor and username != actor:
+        raise PermissionError("شروع جلسه به نام کاربر دیگر مجاز نیست.")
     conn = get_connection()
     cur = conn.cursor()
 
@@ -68,15 +73,29 @@ def start_session(username, project_id=None):
     return sid
 
 
+def _ensure_owner(cur, session_id):
+    actor = security.actor_username()
+    if not actor:
+        return
+    cur.execute("SELECT username FROM active_sessions WHERE id = ?",
+                (session_id,))
+    row = cur.fetchone()
+    if row and row["username"] != actor:
+        raise PermissionError("دسترسی به جلسه کاربر دیگر مجاز نیست.")
+
+
 def ping(session_id):
     """آپدیت زمان آخرین فعالیت."""
     conn = get_connection()
-    cur = conn.cursor()
-    cur.execute(
-        "UPDATE active_sessions SET last_ping = ? WHERE id = ?",
-        (datetime.now().isoformat(), session_id))
-    conn.commit()
-    conn.close()
+    try:
+        cur = conn.cursor()
+        _ensure_owner(cur, session_id)
+        cur.execute(
+            "UPDATE active_sessions SET last_ping = ? WHERE id = ?",
+            (datetime.now().isoformat(), session_id))
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def end_session(session_id):
@@ -88,6 +107,10 @@ def end_session(session_id):
     if not row or not row["is_active"]:
         conn.close()
         return None
+    actor = security.actor_username()
+    if actor and row["username"] != actor:
+        conn.close()
+        raise PermissionError("دسترسی به جلسه کاربر دیگر مجاز نیست.")
 
     ts_id = _save_session_as_timesheet(cur, row, datetime.now())
     cur.execute(
@@ -100,6 +123,7 @@ def end_session(session_id):
 
 def change_project(session_id, new_project_id):
     """پایان جلسه فعلی + شروع جلسه جدید با پروژه جدید."""
+    security.require("timer.use")
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("SELECT * FROM active_sessions WHERE id = ?", (session_id,))
@@ -107,6 +131,10 @@ def change_project(session_id, new_project_id):
     if not row or not row["is_active"]:
         conn.close()
         return None
+    actor = security.actor_username()
+    if actor and row["username"] != actor:
+        conn.close()
+        raise PermissionError("دسترسی به جلسه کاربر دیگر مجاز نیست.")
 
     now = datetime.now()
     _save_session_as_timesheet(cur, row, now)
@@ -127,6 +155,9 @@ def change_project(session_id, new_project_id):
 
 
 def get_active_session(username):
+    actor = security.actor_username()
+    if actor and username and username != actor:
+        raise PermissionError("دسترسی به جلسه کاربر دیگر مجاز نیست.")
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("""

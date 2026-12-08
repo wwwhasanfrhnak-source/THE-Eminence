@@ -6,7 +6,10 @@ from pathlib import Path
 
 from electrocalc.config import constants as C
 from electrocalc.core import company as comp
+from electrocalc.ui.design_system import icon_button
+from electrocalc.ui.premium_components import PageHeader
 from electrocalc.ui.scrollable_frame import ScrollableFrame
+from electrocalc.ui.zoom import photo_image
 
 
 class CompanyTab(ScrollableFrame):
@@ -20,11 +23,9 @@ class CompanyTab(ScrollableFrame):
     def build_ui(self):
         p = self.inner
 
-        ttk.Label(p, text="🏢  اطلاعات شرکت", font=C.FONT_TITLE,
-                  foreground=C.COLOR_HEADER_BG).pack(anchor="w", pady=(0, 6))
-        ttk.Label(p, text="اطلاعات شرکت که در فاکتورها و PDFها استفاده می‌شود",
-                  font=C.FONT_BODY, foreground=C.COLOR_MUTED).pack(
-            anchor="w", pady=(0, 15))
+        header = PageHeader(p, self.app.palette, title="اطلاعات شرکت",
+                            subtitle="اطلاعات شرکت که در فاکتورها و PDFها استفاده می‌شود", eyebrow="هویت سازمانی")
+        header.pack(fill="x", pady=(0, 14))
 
         # ===== لوگو =====
         logo_frame = ttk.LabelFrame(p, text="لوگوی شرکت", padding=15)
@@ -40,10 +41,10 @@ class CompanyTab(ScrollableFrame):
         logo_btns = ttk.Frame(logo_frame)
         logo_btns.pack(side="right", fill="y")
 
-        ttk.Button(logo_btns, text="📁 انتخاب لوگو",
-                   command=self._choose_logo).pack(fill="x", pady=3)
-        ttk.Button(logo_btns, text="🗑 حذف لوگو",
-                   command=self._remove_logo).pack(fill="x", pady=3)
+        icon_button(logo_btns, "upload", self._choose_logo).pack(
+            fill="x", pady=3)
+        icon_button(logo_btns, "delete", self._remove_logo).pack(
+            fill="x", pady=3)
 
         # ===== فرم اطلاعات =====
         form = ttk.LabelFrame(p, text="اطلاعات اصلی", padding=15)
@@ -74,10 +75,8 @@ class CompanyTab(ScrollableFrame):
         # ===== دکمه‌ها =====
         btns = ttk.Frame(p)
         btns.pack(fill="x", pady=(0, 10))
-        ttk.Button(btns, text="💾 ذخیره",
-                   command=self._save).pack(side="left", ipadx=20)
-        ttk.Button(btns, text="🔄 بازگردانی",
-                   command=self.load).pack(side="left", padx=8)
+        icon_button(btns, "download", self._save).pack(side="left", padx=8)
+        icon_button(btns, "refresh", self.load).pack(side="left")
 
     def load(self):
         """بارگذاری اطلاعات شرکت."""
@@ -96,11 +95,11 @@ class CompanyTab(ScrollableFrame):
         # لوگو
         if c["logo_path"] and Path(c["logo_path"]).exists():
             try:
-                from PIL import Image, ImageTk
+                from PIL import Image
                 img = Image.open(c["logo_path"])
                 # تغییر سایز
                 img.thumbnail((150, 100), Image.LANCZOS)
-                self.logo_img = ImageTk.PhotoImage(img)
+                self.logo_img = photo_image(img)
                 self.logo_label.config(image=self.logo_img, text="")
             except Exception:
                 self.logo_label.config(text="خطا در بارگذاری", image="")

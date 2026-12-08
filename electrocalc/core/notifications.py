@@ -1,6 +1,8 @@
 """سیستم اعلان‌ها."""
 
 from datetime import datetime
+
+from electrocalc.auth import security
 from electrocalc.data.database import get_connection
 
 
@@ -36,15 +38,36 @@ def create_notification(username, title, message="",
         conn.close()
 
 
-def notify_admins(title, message="", category="info", link_to=""):
-    """ثبت اعلان برای همه مدیران."""
+def notify_admins(title, message="", category="info", link_to="",
+                  permission=None):
+    """ثبت اعلان برای مدیران.
+
+    اگر ``permission`` داده شود، فقط کاربران فعالی که آن مجوز را دارند
+    (شامل مدیر اصلی) اعلان می‌گیرند؛ در غیر این صورت مدیران ارشد سیستم.
+    """
     conn = get_connection()
     cur = conn.cursor()
-    cur.execute("SELECT username FROM users WHERE role='admin' AND active=1")
-    admins = [r["username"] for r in cur.fetchall()]
+    cur.execute(
+        "SELECT username, role, permissions, permissions_version, "
+        "is_superadmin FROM users WHERE active = 1"
+    )
+    rows = cur.fetchall()
     conn.close()
 
-    for a in admins:
+    targets = []
+    if permission:
+        from electrocalc.auth import permissions as perm_module
+        targets = [
+            r["username"] for r in rows
+            if perm_module.has_permission(r, permission)
+        ]
+    else:
+        targets = [
+            r["username"] for r in rows
+            if str(r["role"] or "") == "admin"
+        ]
+
+    for a in targets:
         create_notification(a, title, message, category, link_to)
 
 
@@ -60,8 +83,16 @@ def notify_all(title, message="", category="info", link_to=""):
         create_notification(u, title, message, category, link_to)
 
 
+def _require_owner(username):
+    actor = security.actor_username()
+    if actor and username and str(username) != actor:
+        raise PermissionError("دسترسی به اعلان‌های کاربر دیگر مجاز نیست.")
+
+
 def list_notifications(username, only_unread=False, limit=50):
     """لیست اعلان‌های یه کاربر."""
+    security.require("notifications.view")
+    _require_owner(username)
     conn = get_connection()
     cur = conn.cursor()
     if only_unread:
@@ -83,6 +114,8 @@ def list_notifications(username, only_unread=False, limit=50):
 
 def count_unread(username):
     """تعداد اعلان‌های خوانده‌نشده."""
+    security.require("notifications.view")
+    _require_owner(username)
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("""
@@ -95,8 +128,17 @@ def count_unread(username):
 
 
 def mark_read(notif_id):
+    security.require("notifications.view")
     conn = get_connection()
     cur = conn.cursor()
+    actor = security.actor_username()
+    if actor:
+        cur.execute("SELECT username FROM notifications WHERE id = ?",
+                    (notif_id,))
+        row = cur.fetchone()
+        if row and row["username"] != actor:
+            conn.close()
+            raise PermissionError("دسترسی به اعلان کاربر دیگر مجاز نیست.")
     cur.execute("UPDATE notifications SET is_read = 1 WHERE id = ?",
                 (notif_id,))
     conn.commit()
@@ -104,6 +146,8 @@ def mark_read(notif_id):
 
 
 def mark_all_read(username):
+    security.require("notifications.view")
+    _require_owner(username)
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("""
@@ -114,14 +158,25 @@ def mark_all_read(username):
 
 
 def delete_notification(notif_id):
+    security.require("notifications.view")
     conn = get_connection()
     cur = conn.cursor()
+    actor = security.actor_username()
+    if actor:
+        cur.execute("SELECT username FROM notifications WHERE id = ?",
+                    (notif_id,))
+        row = cur.fetchone()
+        if row and row["username"] != actor:
+            conn.close()
+            raise PermissionError("دسترسی به اعلان کاربر دیگر مجاز نیست.")
     cur.execute("DELETE FROM notifications WHERE id = ?", (notif_id,))
     conn.commit()
     conn.close()
 
 
 def clear_all(username):
+    security.require("notifications.view")
+    _require_owner(username)
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("DELETE FROM notifications WHERE username = ?", (username,))

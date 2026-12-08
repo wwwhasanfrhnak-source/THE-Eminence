@@ -7,6 +7,7 @@ from pathlib import Path
 import arabic_reshaper
 from bidi.algorithm import get_display
 
+from electrocalc.auth import security
 from electrocalc.data.database import get_connection
 
 
@@ -59,6 +60,9 @@ def create_invoice(customer_id, project_id, issue_date, due_date,
                     items, discount=0, tax=0, notes="",
                     created_by="", status="پیش‌نویس"):
     """ساخت فاکتور جدید + آیتم‌ها."""
+    security.require("invoices.create")
+    if status == "پرداخت‌شده":
+        security.require("invoices.approve")
     subtotal = sum(it["quantity"] * it["unit_price"] for it in items)
     discount_amount = subtotal * (discount / 100) if discount else 0
     tax_amount = (subtotal - discount_amount) * (tax / 100) if tax else 0
@@ -91,6 +95,8 @@ def create_invoice(customer_id, project_id, issue_date, due_date,
                   it.get("item_type", "کالا")))
 
         conn.commit()
+        security.audit("create", "invoice", invoice_id,
+                       f"صدور فاکتور {number}")
         return invoice_id, number
     finally:
         conn.close()
@@ -100,6 +106,9 @@ def update_invoice(invoice_id, customer_id, project_id, issue_date,
                     due_date, items, discount=0, tax=0, notes="",
                     status="پیش‌نویس"):
     """ویرایش فاکتور."""
+    security.require("invoices.edit")
+    if status == "پرداخت‌شده":
+        security.require("invoices.approve")
     subtotal = sum(it["quantity"] * it["unit_price"] for it in items)
     discount_amount = subtotal * (discount / 100) if discount else 0
     tax_amount = (subtotal - discount_amount) * (tax / 100) if tax else 0
@@ -131,11 +140,14 @@ def update_invoice(invoice_id, customer_id, project_id, issue_date,
                   it.get("item_type", "کالا")))
 
         conn.commit()
+        security.audit("update", "invoice", invoice_id,
+                       f"ویرایش فاکتور {invoice_id}")
     finally:
         conn.close()
 
 
 def delete_invoice(invoice_id):
+    security.require("invoices.delete")
     conn = get_connection()
     cur = conn.cursor()
     try:
@@ -143,11 +155,17 @@ def delete_invoice(invoice_id):
                      (invoice_id,))
         cur.execute("DELETE FROM invoices WHERE id=?", (invoice_id,))
         conn.commit()
+        security.audit("delete", "invoice", invoice_id,
+                       f"حذف فاکتور {invoice_id}")
     finally:
         conn.close()
 
 
 def get_invoice(invoice_id):
+    security.require_any((
+        "invoices.view", "invoices.edit", "invoices.delete",
+        "invoices.export",
+    ))
     conn = get_connection()
     cur = conn.cursor()
     try:
@@ -177,6 +195,7 @@ def get_invoice(invoice_id):
 
 
 def list_invoices(search="", status=None):
+    security.require("invoices.view")
     conn = get_connection()
     cur = conn.cursor()
     try:

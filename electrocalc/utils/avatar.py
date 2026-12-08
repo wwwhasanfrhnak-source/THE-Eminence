@@ -1,11 +1,8 @@
 """ساخت پروفایل گرد."""
 
-from pathlib import Path
+from PIL import Image, ImageDraw, ImageFont
 
-from PIL import Image, ImageDraw, ImageTk, ImageFont
-
-ASSETS_DIR = Path(__file__).resolve().parents[2] / "assets"
-ASSETS_DIR.mkdir(exist_ok=True)
+from electrocalc.ui.zoom import photo_image
 
 # پالت رنگ برای پروفایل‌های پیش‌فرض
 COLORS = [
@@ -29,7 +26,7 @@ def make_circular(image_path, size: int = 50):
     draw = ImageDraw.Draw(mask)
     draw.ellipse((0, 0, size, size), fill=255)
     img.putalpha(mask)
-    return ImageTk.PhotoImage(img)
+    return photo_image(img)
 
 
 def make_placeholder(name: str, size: int = 50):
@@ -58,7 +55,7 @@ def make_placeholder(name: str, size: int = 50):
     except Exception:
         draw.text((size * 0.35, size * 0.3), letter, fill="white")
 
-    return ImageTk.PhotoImage(img)
+    return photo_image(img)
 
 
 def get_avatar(user, size: int = 50):

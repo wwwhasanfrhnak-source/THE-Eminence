@@ -59,6 +59,11 @@ SECTION_PERMISSIONS = {
         "requests.view", "requests.create", "requests.edit",
         "requests.approve", "requests.delete", "requests.export",
     ),
+    "payroll": (
+        "payroll.view", "payroll.employees.manage", "payroll.calculate",
+        "payroll.approve", "payroll.settings", "payroll.export",
+        "payroll.loans.manage",
+    ),
     "tasks": (
         "tasks.view", "tasks.create", "tasks.edit", "tasks.delete",
     ),

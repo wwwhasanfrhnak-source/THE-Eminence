@@ -4,9 +4,12 @@ from tkinter import ttk, messagebox, StringVar
 
 from electrocalc.config import constants as C
 from electrocalc.core import power
+from electrocalc.core import settings as app_settings
+from electrocalc.ui.design_system import icon_button
+from electrocalc.ui.scrollable_frame import ScrollableFrame
 
 
-class PowerTab(ttk.Frame):
+class PowerTab(ScrollableFrame):
     """
     تب محاسبه توان.
 
@@ -25,9 +28,13 @@ class PowerTab(ttk.Frame):
     def __init__(self, parent, app):
         super().__init__(parent, padding=20)
         self.app = app
-        self.voltage_var = StringVar(master=self, value="")
+        self.voltage_var = StringVar(
+            master=self,
+            value=str(app_settings.get_float("default_voltage", 220)))
         self.current_var = StringVar(master=self, value="")
-        self.cos_phi_var = StringVar(master=self, value="0.9")
+        self.cos_phi_var = StringVar(
+            master=self,
+            value=str(app_settings.get_float("default_cos_phi", 0.9)))
         self.system_var = StringVar(master=self, value="1phase")
         self.result_p = StringVar(master=self, value="")
         self.result_s = StringVar(master=self, value="")
@@ -35,23 +42,25 @@ class PowerTab(ttk.Frame):
         self.build_ui()
 
     def build_ui(self) -> None:
+        parent = self.inner
+
         # ---------- عنوان ----------
         ttk.Label(
-            self,
+            parent,
             text="⚡  محاسبه توان",
             font=C.FONT_TITLE,
             foreground=C.COLOR_HEADER_BG,
         ).pack(anchor="w", pady=(0, 6))
 
         ttk.Label(
-            self,
+            parent,
             text="ولتاژ، جریان و ضریب توان را وارد کن تا هر سه نوع توان محاسبه شود.",
             font=C.FONT_BODY,
             foreground=C.COLOR_MUTED,
         ).pack(anchor="w", pady=(0, 18))
 
         # ---------- نوع سیستم ----------
-        system_box = ttk.LabelFrame(self, text="نوع سیستم", padding=14)
+        system_box = ttk.LabelFrame(parent, text="نوع سیستم", padding=14)
         system_box.pack(fill="x", pady=(0, 14))
 
         ttk.Radiobutton(
@@ -69,7 +78,7 @@ class PowerTab(ttk.Frame):
         ).pack(anchor="w", pady=3)
 
         # ---------- ورودی‌ها ----------
-        input_box = ttk.LabelFrame(self, text="ورودی‌ها", padding=14)
+        input_box = ttk.LabelFrame(parent, text="ورودی‌ها", padding=14)
         input_box.pack(fill="x", pady=(0, 14))
 
         # ولتاژ
@@ -98,14 +107,14 @@ class PowerTab(ttk.Frame):
         ).grid(row=3, column=1, sticky="w", pady=(0, 4))
 
         # ---------- دکمه‌ها ----------
-        btn_box = ttk.Frame(self)
+        btn_box = ttk.Frame(parent)
         btn_box.pack(fill="x", pady=(0, 14))
 
-        ttk.Button(btn_box, text="محاسبه", command=self.calculate).pack(side="left")
-        ttk.Button(btn_box, text="پاک کردن", command=self.clear).pack(side="left", padx=8)
+        icon_button(btn_box, "approve", self.calculate, text="محاسبه").pack(side="left")
+        icon_button(btn_box, "clear", self.clear).pack(side="left", padx=8)
 
         # ---------- نتایج ----------
-        result_box = ttk.LabelFrame(self, text="نتیجه", padding=14)
+        result_box = ttk.LabelFrame(parent, text="نتیجه", padding=14)
         result_box.pack(fill="x")
 
         # P
@@ -150,13 +159,13 @@ class PowerTab(ttk.Frame):
 
             result = power.calc_power(v, i, cos_phi, three_phase)
 
-            self.result_p.set(f"{result.p:,.2f}  W")
-            self.result_s.set(f"{result.s:,.2f}  VA")
-            self.result_q.set(f"{result.q:,.2f}  VAR")
+            self.result_p.set(f"{app_settings.fmt(result.p)}  W")
+            self.result_s.set(f"{app_settings.fmt(result.s)}  VA")
+            self.result_q.set(f"{app_settings.fmt(result.q)}  VAR")
 
             phase_text = "سه‌فاز" if three_phase else "تک‌فاز"
             self.app.set_status(
-                f"توان {phase_text} محاسبه شد: P = {result.p:,.2f} W"
+                f"توان {phase_text} محاسبه شد: P = {app_settings.fmt(result.p)} W"
             )
 
         except ValueError as e:
@@ -168,9 +177,11 @@ class PowerTab(ttk.Frame):
 
     # ------------------------------------------------------------------
     def clear(self) -> None:
-        self.voltage_var.set("")
+        self.voltage_var.set(
+            str(app_settings.get_float("default_voltage", 220)))
         self.current_var.set("")
-        self.cos_phi_var.set("0.9")
+        self.cos_phi_var.set(
+            str(app_settings.get_float("default_cos_phi", 0.9)))
         self.clear_results()
 
     def clear_results(self) -> None:
