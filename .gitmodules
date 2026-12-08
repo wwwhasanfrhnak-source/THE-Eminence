@@ -1,0 +1,3 @@
+[submodule "pyside-setup"]
+	path = pyside-setup
+	url = https://github.com/qt/pyside-setup.git
