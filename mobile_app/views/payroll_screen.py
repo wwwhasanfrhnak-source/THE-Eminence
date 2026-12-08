@@ -86,6 +86,8 @@ class PayrollPanel(MDBoxLayout):
             self._build_rules_tab()
             self._build_attendance_tab()
             self._build_loans_tab()
+            self._build_leave_tab()
+            self._build_workshops_tab()
             self._build_config_tab()
             self._ui_signature = key
         return True
@@ -102,6 +104,8 @@ class PayrollPanel(MDBoxLayout):
         self._refresh_rules()
         self._refresh_attendance()
         self._refresh_loans()
+        self._refresh_leave()
+        self._refresh_workshops()
         self._load_config()
 
     def _allowed(self, permission):
@@ -291,16 +295,19 @@ class PayrollPanel(MDBoxLayout):
         f_title = MDTextField(hint_text=rtl("عنوان دوره (مثلاً فروردین ۱۴۰۳)"), font_name="Vazirmatn")
         f_year = MDTextField(hint_text=rtl("سال (مثلاً 1403)"), font_name="Vazirmatn", text="1403", input_filter="int")
         f_month = MDTextField(hint_text=rtl("ماه (۱ تا ۱۲)"), font_name="Vazirmatn", input_filter="int")
-        for field in (f_title, f_year, f_month):
+        f_project = MDTextField(hint_text=rtl("شناسه پروژه (اختیاری — برای گزارش مالی)"), font_name="Vazirmatn", input_filter="int")
+        for field in (f_title, f_year, f_month, f_project):
             content.add_widget(field)
 
         def _save(*_):
             try:
+                project_id = int(f_project.text.strip()) if f_project.text.strip() else None
                 pr.create_payroll_run(
                     period_name=f_title.text.strip(),
                     year=int(f_year.text or 0),
                     month=int(f_month.text or 0),
                     created_by=self.current_user.get("username", "mobile"),
+                    project_id=project_id,
                     user=self.current_user,
                 )
                 dialog.dismiss()
@@ -466,7 +473,10 @@ class PayrollPanel(MDBoxLayout):
         for e in employees:
             txt = rtl(f"{e['full_name']} - کد: {e['personnel_code']}")
             sub = rtl(f"سمت: {e.get('job_title', 'کارمند')}  |  حقوق پایه: {int(round(e.get('base_salary', 0))):,} تومان")
-            item = TwoLineIconListItem(text=txt, secondary_text=sub)
+            item = TwoLineIconListItem(
+                text=txt, secondary_text=sub,
+                on_release=lambda _x, emp=e: self._show_personnel_file_dialog(emp),
+            )
             item.add_widget(IconLeftWidget(icon="card-account-details-outline"))
             self.employees_list.add_widget(item)
 
@@ -1047,6 +1057,16 @@ class PayrollPanel(MDBoxLayout):
         if self._allowed("payroll.settings"):
             box.add_widget(self._make_button("💾 ذخیره تنظیمات", self._save_config, (0.06, 0.72, 0.51, 1)))
 
+        if self._allowed_any("payroll.export", "payroll.view"):
+            exp_row = MDBoxLayout(orientation="horizontal", spacing="8dp", size_hint_y=None, height="52dp")
+            exp_row.add_widget(self._make_button("🏦 فایل بانکی", lambda: self._mobile_export("bank")))
+            exp_row.add_widget(self._make_button("🛡️ بیمه", lambda: self._mobile_export("insurance")))
+            box.add_widget(exp_row)
+            exp_row2 = MDBoxLayout(orientation="horizontal", spacing="8dp", size_hint_y=None, height="52dp")
+            exp_row2.add_widget(self._make_button("📊 مالیات", lambda: self._mobile_export("tax")))
+            exp_row2.add_widget(self._make_button("📄 مالیات CSV", lambda: self._mobile_export("tax_csv")))
+            box.add_widget(exp_row2)
+
         scroll.add_widget(box)
         tab.add_widget(scroll)
         self._add_tab(tab)
@@ -1089,3 +1109,863 @@ class PayrollPanel(MDBoxLayout):
             self._show_message("موفقیت", "تنظیمات مالیات و بیمه ذخیره شد.")
         except Exception as exc:
             self._show_message("خطا", str(exc))
+
+    # ------------------------------------------------------------------
+    # ۴/ج) تب مرخصی، غیبت و مأموریت پرسنل
+    # ------------------------------------------------------------------
+    _LEAVE_STATUS_LABELS = {
+        "pending": "در انتظار", "approved": "تأییدشده",
+        "rejected": "ردشده", "cancelled": "لغوشده",
+    }
+
+    def _build_leave_tab(self):
+        tab = TabItem(title=rtl("مرخصی و مأموریت"))
+        scroll = ScrollView(bar_width="0dp")
+        box = MDBoxLayout(orientation="vertical", spacing="12dp", padding="16dp", size_hint_y=None)
+        box.bind(minimum_height=box.setter("height"))
+
+        if self._allowed("payroll.leave.manage"):
+            row = MDBoxLayout(orientation="horizontal", spacing="8dp", size_hint_y=None, height="52dp")
+            row.add_widget(self._make_button("📋 درخواست جدید", self._show_leave_dialog, (0.02, 0.55, 0.75, 1)))
+            row.add_widget(self._make_button("⚖️ مانده استحقاقی", self._show_leave_balance_dialog, (0.39, 0.40, 0.95, 1)))
+            box.add_widget(row)
+
+        self.leave_title = MDLabel(
+            text=rtl("درخواست‌های مرخصی و مأموریت"), font_name="Vazirmatn",
+            font_style="H6", size_hint_y=None, height="30dp",
+        )
+        box.add_widget(self.leave_title)
+        self.leave_list = MDList()
+        box.add_widget(self.leave_list)
+
+        self.leave_bal_title = MDLabel(
+            text=rtl("مانده استحقاقی"), font_name="Vazirmatn",
+            font_style="H6", size_hint_y=None, height="30dp",
+        )
+        box.add_widget(self.leave_bal_title)
+        self.leave_bal_list = MDList()
+        box.add_widget(self.leave_bal_list)
+
+        scroll.add_widget(box)
+        tab.add_widget(scroll)
+        self._add_tab(tab)
+
+    def _refresh_leave(self):
+        if not hasattr(self, "leave_list"):
+            return
+        self.leave_list.clear_widgets()
+        self.leave_bal_list.clear_widgets()
+
+        employees = pr.list_employees(user=self.current_user)
+        self._leave_emp_map = {
+            e["id"]: f"{e.get('full_name') or ''} ({e.get('personnel_code') or ''})"
+            for e in employees
+        }
+        requests = pr.list_leave_requests(user=self.current_user)
+        if not requests:
+            item = TwoLineIconListItem(
+                text=rtl("درخواست مرخصی ثبت نشده"),
+                secondary_text=rtl("برای افزودن از دکمه بالا استفاده کنید"),
+            )
+            item.add_widget(IconLeftWidget(icon="calendar-remove-outline"))
+            self.leave_list.add_widget(item)
+        else:
+            for req in requests[:100]:
+                name = self._leave_emp_map.get(req.get("employee_id"), str(req.get("employee_id")))
+                status = self._LEAVE_STATUS_LABELS.get(req.get("status"), req.get("status"))
+                txt = rtl(f"{name} | {req.get('leave_type_label') or req.get('leave_type')}")
+                sub = rtl(
+                    f"{req.get('start_date')} تا {req.get('end_date')}"
+                    f" | {req.get('days') or 0} روز | {status}"
+                )
+                item = TwoLineIconListItem(
+                    text=txt,
+                    secondary_text=sub,
+                    on_release=lambda _x, rid=req["id"]: self._show_leave_detail(rid),
+                )
+                item.add_widget(IconLeftWidget(icon="calendar-clock-outline"))
+                self.leave_list.add_widget(item)
+
+        balances = pr.list_leave_balances(user=self.current_user)
+        if balances:
+            for bal in balances:
+                name = self._leave_emp_map.get(bal.get("employee_id"), str(bal.get("employee_id")))
+                txt = rtl(f"{name} | {bal.get('leave_type_label') or bal.get('leave_type')}")
+                sub = rtl(
+                    f"سال {bal.get('year')} | استحقاقی: {bal.get('entitled_days') or 0}"
+                    f" | استفاده: {bal.get('used_days') or 0} | مانده: {bal.get('remaining_days') or 0}"
+                )
+                item = TwoLineIconListItem(text=txt, secondary_text=sub)
+                item.add_widget(IconLeftWidget(icon="scale-balance"))
+                self.leave_bal_list.add_widget(item)
+        else:
+            item = TwoLineIconListItem(
+                text=rtl("مانده‌ای ثبت نشده"),
+                secondary_text=rtl("مانده استحقاقی را از دکمه بالا تعریف کنید"),
+            )
+            item.add_widget(IconLeftWidget(icon="scale-balance"))
+            self.leave_bal_list.add_widget(item)
+
+    def _leave_type_options(self):
+        try:
+            catalog = pr.leave_type_catalog(user=self.current_user)
+        except Exception:
+            catalog = getattr(pr, "LEAVE_TYPES", {})
+        return catalog
+
+    def _show_leave_dialog(self, req=None):
+        if not self._allowed("payroll.leave.manage"):
+            self._show_message("دسترسی", "مجوز مدیریت مرخصی را ندارید.")
+            return
+        employees = pr.list_employees(status="active", user=self.current_user)
+        if not employees:
+            self._show_message("راهنما", "هیچ پرسنل فعالی ثبت نشده است.")
+            return
+        codes = {e["personnel_code"]: e for e in employees}
+        content = MDBoxLayout(orientation="vertical", spacing="8dp", size_hint_y=None, height="640dp")
+        specs = [
+            ("personnel_code", "کد پرسنلی", ""),
+            ("leave_type", "نوع: annual/sick/excuse/unpaid/mission/absence", "annual"),
+            ("title", "عنوان (اختیاری)", ""),
+            ("start_date", "از تاریخ (YYYY-MM-DD)", ""),
+            ("end_date", "تا تاریخ (YYYY-MM-DD)", ""),
+            ("days", "روز (روزانه)", "", "float"),
+            ("hours", "ساعت کل (اختیاری)", "", "float"),
+            ("is_hourly", "ساعتی؟ (0/1)", "0", "int"),
+            ("reason", "دلیل (اختیاری)", ""),
+        ]
+        fields = {}
+        defaults = {}
+        if req:
+            defaults = {
+                "personnel_code": req.get("personnel_code") or "",
+                "leave_type": req.get("leave_type") or "annual",
+                "title": req.get("title") or "",
+                "start_date": req.get("start_date") or "",
+                "end_date": req.get("end_date") or "",
+                "days": str(req.get("days") or ""),
+                "hours": str(req.get("hours") or ""),
+                "is_hourly": "1" if req.get("is_hourly") else "0",
+                "reason": req.get("reason") or "",
+            }
+        for key, hint, default, *rest in specs:
+            field = MDTextField(hint_text=rtl(hint), font_name="Vazirmatn", text=defaults.get(key, default))
+            if rest:
+                field.input_filter = rest[0]
+            fields[key] = field
+            content.add_widget(field)
+
+        def _save(*_):
+            employee = codes.get((fields["personnel_code"].text or "").strip())
+            if not employee:
+                self._show_message("خطا", "کد پرسنلی معتبر از فهرست پرسنل فعال انتخاب کنید.")
+                return
+            try:
+                data = {
+                    "employee_id": employee["id"],
+                    "leave_type": (fields["leave_type"].text or "").strip(),
+                    "title": fields["title"].text.strip() or None,
+                    "start_date": fields["start_date"].text.strip(),
+                    "end_date": fields["end_date"].text.strip(),
+                    "is_hourly": bool(int(float(fields["is_hourly"].text or 0))),
+                    "reason": fields["reason"].text.strip() or None,
+                }
+                for key in ("days", "hours"):
+                    raw = (fields[key].text or "").strip()
+                    if raw:
+                        data[key] = float(raw)
+                if req:
+                    pr.update_leave_request(req["id"], data, user=self.current_user)
+                else:
+                    pr.create_leave_request(data, user=self.current_user)
+                dialog.dismiss()
+                self._refresh_leave()
+            except Exception as exc:
+                self._show_message("خطا", str(exc))
+
+        dialog = MDDialog(
+            title=rtl("ویرایش درخواست" if req else "درخواست مرخصی/مأموریت"),
+            type="custom",
+            content_cls=content,
+            buttons=[
+                MDFlatButton(text=rtl("انصراف"), font_name="Vazirmatn", on_release=lambda *_: dialog.dismiss()),
+                MDRaisedButton(text=rtl("ذخیره"), font_name="Vazirmatn", on_release=_save),
+            ],
+        )
+        dialog.open()
+
+    def _show_leave_detail(self, request_id):
+        try:
+            req = pr.get_leave_request(request_id, user=self.current_user)
+        except Exception as exc:
+            self._show_message("خطا", str(exc))
+            return
+        if not req:
+            return
+        status = self._LEAVE_STATUS_LABELS.get(req.get("status"), req.get("status"))
+        lines = [
+            f"پرسنل: {req.get('full_name') or ''} ({req.get('personnel_code') or ''})",
+            f"نوع: {req.get('leave_type_label') or req.get('leave_type')}",
+            f"عنوان: {req.get('title') or '—'}",
+            f"بازه: {req.get('start_date')} تا {req.get('end_date')}",
+            f"روز: {req.get('days')} | ساعت: {req.get('hours')}",
+            f"وضعیت: {status}",
+        ]
+        if req.get("reason"):
+            lines.append(f"دلیل: {req.get('reason')}")
+        if req.get("approved_by"):
+            lines.append(f"بررسی‌کننده: {req.get('approved_by')}")
+        if req.get("rejection_reason"):
+            lines.append(f"دلیل رد: {req.get('rejection_reason')}")
+
+        buttons = [
+            MDFlatButton(text=rtl("بستن"), font_name="Vazirmatn", on_release=lambda *_: dialog.dismiss()),
+        ]
+        if self._allowed("payroll.leave.manage"):
+            if req.get("status") == "pending":
+                buttons.insert(0, MDRaisedButton(
+                    text=rtl("✅ تأیید"), font_name="Vazirmatn",
+                    on_release=lambda *_: (dialog.dismiss(), self._approve_leave(request_id)),
+                ))
+                buttons.insert(0, MDFlatButton(
+                    text=rtl("❌ رد"), font_name="Vazirmatn",
+                    on_release=lambda *_: (dialog.dismiss(), self._reject_leave(request_id)),
+                ))
+                buttons.insert(0, MDFlatButton(
+                    text=rtl("🗑 حذف"), font_name="Vazirmatn",
+                    on_release=lambda *_: (dialog.dismiss(), self._delete_leave(request_id)),
+                ))
+                buttons.insert(0, MDFlatButton(
+                    text=rtl("✏️ ویرایش"), font_name="Vazirmatn",
+                    on_release=lambda *_: (dialog.dismiss(), self._edit_leave(request_id)),
+                ))
+            elif req.get("status") == "approved":
+                buttons.insert(0, MDFlatButton(
+                    text=rtl("↩️ لغو"), font_name="Vazirmatn",
+                    on_release=lambda *_: (dialog.dismiss(), self._cancel_leave(request_id)),
+                ))
+
+        dialog = MDDialog(
+            title=rtl("جزئیات درخواست مرخصی"),
+            text=rtl("\n".join(lines)),
+            buttons=buttons,
+        )
+        dialog.open()
+
+    def _approve_leave(self, request_id):
+        try:
+            pr.approve_leave_request(request_id, user=self.current_user)
+            self._refresh_leave()
+        except Exception as exc:
+            self._show_message("خطا", str(exc))
+
+    def _reject_leave(self, request_id):
+        content = MDBoxLayout(orientation="vertical", spacing="8dp", size_hint_y=None, height="140dp")
+        field = MDTextField(hint_text=rtl("دلیل رد (اختیاری)"), font_name="Vazirmatn")
+        content.add_widget(field)
+
+        def _save(*_):
+            try:
+                pr.reject_leave_request(
+                    request_id, reason=field.text.strip() or None,
+                    user=self.current_user,
+                )
+                dialog.dismiss()
+                self._refresh_leave()
+            except Exception as exc:
+                self._show_message("خطا", str(exc))
+
+        dialog = MDDialog(
+            title=rtl("رد درخواست مرخصی"),
+            type="custom",
+            content_cls=content,
+            buttons=[
+                MDFlatButton(text=rtl("انصراف"), font_name="Vazirmatn", on_release=lambda *_: dialog.dismiss()),
+                MDRaisedButton(text=rtl("رد درخواست"), font_name="Vazirmatn", on_release=_save),
+            ],
+        )
+        dialog.open()
+
+    def _cancel_leave(self, request_id):
+        def _do():
+            try:
+                pr.cancel_leave_request(request_id, user=self.current_user)
+                self._refresh_leave()
+            except Exception as exc:
+                self._show_message("خطا", str(exc))
+        self._confirm_action(
+            "لغو درخواست",
+            "درخواست لغو شود؟ (در صورت تأیید قبلی، اثر آن بر حضور و مانده برمی‌گردد)",
+            _do,
+        )
+
+    def _delete_leave(self, request_id):
+        def _do():
+            try:
+                pr.delete_leave_request(request_id, user=self.current_user)
+                self._refresh_leave()
+            except Exception as exc:
+                self._show_message("خطا", str(exc))
+        self._confirm_action("حذف درخواست", "درخواست در انتظار حذف شود؟", _do)
+
+    def _edit_leave(self, request_id):
+        try:
+            req = pr.get_leave_request(request_id, user=self.current_user)
+        except Exception as exc:
+            self._show_message("خطا", str(exc))
+            return
+        if req:
+            self._show_leave_dialog(req)
+
+    def _show_leave_balance_dialog(self):
+        if not self._allowed("payroll.leave.manage"):
+            self._show_message("دسترسی", "مجوز مدیریت مرخصی را ندارید.")
+            return
+        employees = pr.list_employees(status="active", user=self.current_user)
+        if not employees:
+            self._show_message("راهنما", "هیچ پرسنل فعالی ثبت نشده است.")
+            return
+        codes = {e["personnel_code"]: e for e in employees}
+        catalog = self._leave_type_options()
+        balance_types = [k for k, s in catalog.items() if s.get("balance")]
+        if not balance_types:
+            self._show_message("خطا", "نوع مرخصی معتبری یافت نشد.")
+            return
+        content = MDBoxLayout(orientation="vertical", spacing="8dp", size_hint_y=None, height="300dp")
+        specs = [
+            ("personnel_code", "کد پرسنلی", ""),
+            ("leave_type", "نوع: " + "/".join(balance_types), balance_types[0]),
+            ("year", "سال شمسی (خالی = جاری)", "", "int"),
+            ("entitled_days", "روزهای استحقاقی", "0", "float"),
+        ]
+        fields = {}
+        for key, hint, default, *rest in specs:
+            field = MDTextField(hint_text=rtl(hint), font_name="Vazirmatn", text=default)
+            if rest:
+                field.input_filter = rest[0]
+            fields[key] = field
+            content.add_widget(field)
+
+        def _save(*_):
+            employee = codes.get((fields["personnel_code"].text or "").strip())
+            if not employee:
+                self._show_message("خطا", "کد پرسنلی معتبر انتخاب کنید.")
+                return
+            try:
+                year_text = (fields["year"].text or "").strip()
+                pr.set_leave_balance(
+                    {
+                        "employee_id": employee["id"],
+                        "leave_type": (fields["leave_type"].text or "").strip(),
+                        "year": int(year_text) if year_text else None,
+                        "entitled_days": float(fields["entitled_days"].text or 0),
+                    },
+                    user=self.current_user,
+                )
+                dialog.dismiss()
+                self._refresh_leave()
+            except Exception as exc:
+                self._show_message("خطا", str(exc))
+
+        dialog = MDDialog(
+            title=rtl("مانده استحقاقی مرخصی"),
+            type="custom",
+            content_cls=content,
+            buttons=[
+                MDFlatButton(text=rtl("انصراف"), font_name="Vazirmatn", on_release=lambda *_: dialog.dismiss()),
+                MDRaisedButton(text=rtl("ذخیره"), font_name="Vazirmatn", on_release=_save),
+            ],
+        )
+        dialog.open()
+
+    # ------------------------------------------------------------------
+    # تب کارگاه‌ها، ردیف‌های پیمان و تخصیص کارکنان
+    # ------------------------------------------------------------------
+    def _build_workshops_tab(self):
+        tab = TabItem(title=rtl("کارگاه و پیمان"))
+        scroll = ScrollView(bar_width="0dp")
+        box = MDBoxLayout(orientation="vertical", spacing="12dp", padding="16dp", size_hint_y=None)
+        box.bind(minimum_height=box.setter("height"))
+
+        if self._allowed("payroll.workshops.manage"):
+            row = MDBoxLayout(orientation="horizontal", spacing="8dp", size_hint_y=None, height="52dp")
+            row.add_widget(self._make_button("🏭 کارگاه جدید", self._show_workshop_dialog))
+            row.add_widget(self._make_button("📄 ردیف پیمان", self._show_contract_dialog))
+            box.add_widget(row)
+            row2 = MDBoxLayout(orientation="horizontal", spacing="8dp", size_hint_y=None, height="52dp")
+            row2.add_widget(self._make_button("👷 تخصیص پرسنل", self._show_assignment_dialog))
+            row2.add_widget(self._make_button("📊 گزارش هزینه", self._show_workshop_report))
+            box.add_widget(row2)
+
+        self.ws_title = MDLabel(
+            text=rtl("کارگاه‌ها"), font_name="Vazirmatn",
+            font_style="H6", size_hint_y=None, height="30dp",
+        )
+        box.add_widget(self.ws_title)
+        self.ws_list = MDList()
+        box.add_widget(self.ws_list)
+
+        self.contract_title = MDLabel(
+            text=rtl("ردیف‌های پیمان"), font_name="Vazirmatn",
+            font_style="H6", size_hint_y=None, height="30dp",
+        )
+        box.add_widget(self.contract_title)
+        self.contract_list = MDList()
+        box.add_widget(self.contract_list)
+
+        self.assign_title = MDLabel(
+            text=rtl("تخصیص کارکنان"), font_name="Vazirmatn",
+            font_style="H6", size_hint_y=None, height="30dp",
+        )
+        box.add_widget(self.assign_title)
+        self.assign_list = MDList()
+        box.add_widget(self.assign_list)
+
+        scroll.add_widget(box)
+        tab.add_widget(scroll)
+        self._add_tab(tab)
+
+    def _refresh_workshops(self):
+        for attr in ("ws_list", "contract_list", "assign_list"):
+            if not hasattr(self, attr):
+                return
+            getattr(self, attr).clear_widgets()
+
+        workshops = pr.list_workshops(user=self.current_user)
+        if not workshops:
+            item = TwoLineIconListItem(
+                text=rtl("کارگاهی تعریف نشده"),
+                secondary_text=rtl("برای افزودن از دکمه بالا استفاده کنید"),
+            )
+            item.add_widget(IconLeftWidget(icon="factory"))
+            self.ws_list.add_widget(item)
+        for w in workshops[:100]:
+            status = "فعال" if w.get("status") == "active" else "غیرفعال"
+            item = TwoLineIconListItem(
+                text=rtl(f"{w.get('title')} ({w.get('code') or '—'})"),
+                secondary_text=rtl(f"{w.get('location') or '—'} | {w.get('manager_name') or '—'} | {status}"),
+            )
+            item.add_widget(IconLeftWidget(icon="factory"))
+            self.ws_list.add_widget(item)
+
+        contracts = pr.list_contract_items(user=self.current_user)
+        if not contracts:
+            item = TwoLineIconListItem(
+                text=rtl("ردیف پیمانی ثبت نشده"),
+                secondary_text=rtl(""),
+            )
+            item.add_widget(IconLeftWidget(icon="file-document-outline"))
+            self.contract_list.add_widget(item)
+        for c in contracts[:100]:
+            item = TwoLineIconListItem(
+                text=rtl(f"{c.get('title')} | {c.get('workshop_title') or '—'}"),
+                secondary_text=rtl(
+                    f"مقدار: {c.get('quantity') or 0:,.0f} | فی: {c.get('unit_price') or 0:,.0f} | جمع: {c.get('total_amount') or 0:,.0f}"
+                ),
+            )
+            item.add_widget(IconLeftWidget(icon="file-document-outline"))
+            self.contract_list.add_widget(item)
+
+        assignments = pr.list_work_assignments(user=self.current_user)
+        if not assignments:
+            item = TwoLineIconListItem(
+                text=rtl("تخصیصی ثبت نشده"),
+                secondary_text=rtl(""),
+            )
+            item.add_widget(IconLeftWidget(icon="account-hard-hat"))
+            self.assign_list.add_widget(item)
+        for a in assignments[:100]:
+            status = "باز" if a.get("is_open") else "پایان‌یافته"
+            item = TwoLineIconListItem(
+                text=rtl(f"{a.get('employee_name') or '—'} | {a.get('workshop_title') or '—'}"),
+                secondary_text=rtl(
+                    f"{a.get('start_date')} تا {a.get('end_date') or '—'} | {a.get('allocation_percent') or 0}% | {status}"
+                ),
+            )
+            item.add_widget(IconLeftWidget(icon="account-hard-hat"))
+            self.assign_list.add_widget(item)
+
+    def _show_workshop_dialog(self):
+        f_title = MDTextField(hint_text=rtl("عنوان کارگاه *"), font_name="Vazirmatn")
+        f_code = MDTextField(hint_text=rtl("کد کارگاه (اختیاری)"), font_name="Vazirmatn")
+        f_location = MDTextField(hint_text=rtl("محل"), font_name="Vazirmatn")
+        f_manager = MDTextField(hint_text=rtl("مدیر کارگاه"), font_name="Vazirmatn")
+
+        def _save(*_):
+            try:
+                pr.save_workshop(
+                    {
+                        "title": f_title.text.strip(),
+                        "code": f_code.text.strip(),
+                        "location": f_location.text.strip(),
+                        "manager_name": f_manager.text.strip(),
+                    },
+                    user=self.current_user,
+                )
+                dialog.dismiss()
+                self._refresh_workshops()
+                self._show_message("موفقیت", "کارگاه ثبت شد.")
+            except Exception as exc:
+                self._show_message("خطا", str(exc))
+
+        dialog = MDDialog(
+            title=rtl("کارگاه جدید"),
+            text="",
+            buttons=[
+                MDFlatButton(text=rtl("انصراف"), font_name="Vazirmatn", on_release=lambda *_: dialog.dismiss()),
+                MDRaisedButton(text=rtl("ذخیره"), font_name="Vazirmatn", on_release=_save),
+            ],
+        )
+        dialog.add_widget(f_title)
+        dialog.add_widget(f_code)
+        dialog.add_widget(f_location)
+        dialog.add_widget(f_manager)
+        dialog.open()
+
+    def _show_contract_dialog(self):
+        workshops = pr.list_workshops(user=self.current_user)
+        if not workshops:
+            self._show_message("اطلاع", "ابتدا یک کارگاه تعریف کنید.")
+            return
+        f_ws = MDTextField(hint_text=rtl("کارگاه: " + " | ".join(w["title"] for w in workshops[:5])), font_name="Vazirmatn")
+        f_title = MDTextField(hint_text=rtl("عنوان ردیف پیمان *"), font_name="Vazirmatn")
+        f_contract_no = MDTextField(hint_text=rtl("شماره قرارداد"), font_name="Vazirmatn")
+        f_qty = MDTextField(hint_text=rtl("مقدار"), font_name="Vazirmatn", input_filter="float")
+        f_price = MDTextField(hint_text=rtl("فی"), font_name="Vazirmatn", input_filter="float")
+        f_start = MDTextField(hint_text=rtl("تاریخ شروع (YYYY-MM-DD)"), font_name="Vazirmatn")
+        f_end = MDTextField(hint_text=rtl("تاریخ پایان"), font_name="Vazirmatn")
+
+        def _save(*_):
+            try:
+                ws = next(w for w in workshops if w["title"] in f_ws.text)
+                pr.save_contract_item(
+                    {
+                        "workshop_id": ws["id"],
+                        "title": f_title.text.strip(),
+                        "contract_no": f_contract_no.text.strip(),
+                        "quantity": float(f_qty.text or 0),
+                        "unit_price": float(f_price.text or 0),
+                        "start_date": f_start.text.strip() or None,
+                        "end_date": f_end.text.strip() or None,
+                    },
+                    user=self.current_user,
+                )
+                dialog.dismiss()
+                self._refresh_workshops()
+                self._show_message("موفقیت", "ردیف پیمان ثبت شد.")
+            except Exception as exc:
+                self._show_message("خطا", str(exc))
+
+        dialog = MDDialog(
+            title=rtl("ردیف پیمان جدید"),
+            text=rtl("در فیلد کارگاه، عنوان کارگاه مورد نظر را بنویسید."),
+            buttons=[
+                MDFlatButton(text=rtl("انصراف"), font_name="Vazirmatn", on_release=lambda *_: dialog.dismiss()),
+                MDRaisedButton(text=rtl("ذخیره"), font_name="Vazirmatn", on_release=_save),
+            ],
+        )
+        for w in (f_ws, f_title, f_contract_no, f_qty, f_price, f_start, f_end):
+            dialog.add_widget(w)
+        dialog.open()
+
+    def _show_assignment_dialog(self):
+        employees = pr.list_employees(status="active", user=self.current_user)
+        workshops = pr.list_workshops(user=self.current_user)
+        if not employees or not workshops:
+            self._show_message("اطلاع", "ابتدا پرسنل و کارگاه تعریف کنید.")
+            return
+        f_emp = MDTextField(
+            hint_text=rtl("پرسنل: " + " | ".join(
+                f"{e.get('full_name')} ({e.get('personnel_code')})" for e in employees[:5]
+            )),
+            font_name="Vazirmatn",
+        )
+        f_ws = MDTextField(
+            hint_text=rtl("کارگاه: " + " | ".join(w["title"] for w in workshops[:5])),
+            font_name="Vazirmatn",
+        )
+        f_start = MDTextField(hint_text=rtl("تاریخ شروع (YYYY-MM-DD) *"), font_name="Vazirmatn")
+        f_end = MDTextField(hint_text=rtl("تاریخ پایان (اختیاری)"), font_name="Vazirmatn")
+        f_pct = MDTextField(hint_text=rtl("درصد تخصیص"), font_name="Vazirmatn", text="100", input_filter="float")
+
+        def _save(*_):
+            try:
+                emp = next(e for e in employees if e["personnel_code"] in f_emp.text or e.get("full_name") in f_emp.text)
+                ws = next(w for w in workshops if w["title"] in f_ws.text)
+                pr.assign_work(
+                    {
+                        "employee_id": emp["id"],
+                        "workshop_id": ws["id"],
+                        "start_date": f_start.text.strip(),
+                        "end_date": f_end.text.strip() or None,
+                        "allocation_percent": float(f_pct.text or 100),
+                    },
+                    user=self.current_user,
+                )
+                dialog.dismiss()
+                self._refresh_workshops()
+                self._show_message("موفقیت", "تخصیص پرسنل ثبت شد.")
+            except Exception as exc:
+                self._show_message("خطا", str(exc))
+
+        dialog = MDDialog(
+            title=rtl("تخصیص پرسنل"),
+            text=rtl("نام پرسنل و عنوان کارگاه را در فیلدها بنویسید."),
+            buttons=[
+                MDFlatButton(text=rtl("انصراف"), font_name="Vazirmatn", on_release=lambda *_: dialog.dismiss()),
+                MDRaisedButton(text=rtl("ثبت"), font_name="Vazirmatn", on_release=_save),
+            ],
+        )
+        for w in (f_emp, f_ws, f_start, f_end, f_pct):
+            dialog.add_widget(w)
+        dialog.open()
+
+    def _show_workshop_report(self):
+        workshops = pr.list_workshops(user=self.current_user)
+        ws_labels = ["همه"] + [w["title"] for w in workshops]
+        f_ws = MDTextField(
+            hint_text=rtl("کارگاه: " + " | ".join(ws_labels[:6])),
+            font_name="Vazirmatn",
+        )
+        f_year = MDTextField(hint_text=rtl("سال (مثلاً 1403)"), font_name="Vazirmatn", input_filter="int")
+        f_month = MDTextField(hint_text=rtl("ماه (۱ تا ۱۲)"), font_name="Vazirmatn", input_filter="int")
+
+        def _show(*_):
+            try:
+                ws = next((w for w in workshops if w["title"] in f_ws.text), None)
+                report = pr.workshop_payroll_report(
+                    workshop_id=ws["id"] if ws else None,
+                    year=int(f_year.text), month=int(f_month.text),
+                    user=self.current_user,
+                )
+                msg = (
+                    f"جمع ناخالص: {report['total_gross']:,.0f}\n"
+                    f"جمع خالص: {report['total_net']:,.0f}\n"
+                    f"تعداد فیش‌ها: {len(report['rows'])}"
+                )
+            except Exception as exc:
+                self._show_message("خطا", str(exc))
+                return
+            dialog.dismiss()
+            self._show_message("گزارش هزینه حقوق", msg)
+
+        dialog = MDDialog(
+            title=rtl("گزارش هزینه حقوق کارگاه"),
+            text="",
+            buttons=[
+                MDFlatButton(text=rtl("انصراف"), font_name="Vazirmatn", on_release=lambda *_: dialog.dismiss()),
+                MDRaisedButton(text=rtl("نمایش"), font_name="Vazirmatn", on_release=_show),
+            ],
+        )
+        dialog.add_widget(f_ws)
+        dialog.add_widget(f_year)
+        dialog.add_widget(f_month)
+        dialog.open()
+
+    # ------------------------------------------------------------------
+    # پرونده پرسنلی: قرارداد، احکام، تحت تکفل، سوابق
+    # ------------------------------------------------------------------
+    def _show_personnel_file_dialog(self, employee):
+        emp_id = employee["id"]
+        try:
+            summary = pr.personnel_file_summary(emp_id, user=self.current_user)
+        except Exception as exc:
+            self._show_message("خطا", str(exc))
+            return
+        name = employee.get("full_name") or ""
+        lines = [
+            f"پرسنل: {name} ({employee.get('personnel_code')})",
+            f"سمت: {employee.get('job_title') or '—'}",
+            f"قراردادها: {len(summary['contracts'])}",
+            f"احکام: {len(summary['decrees'])}",
+            f"افراد تحت تکفل: {len(summary['dependents'])}",
+            f"سوابق استخدامی: {len(summary['history'])}",
+            f"تخصیص کارگاه: {len(summary['work_assignments'])}",
+            f"درخواست‌های مرخصی: {len(summary['leave_requests'])}",
+            f"وام‌ها: {len(summary['loans'])}",
+        ]
+        buttons = [
+            MDFlatButton(text=rtl("بستن"), font_name="Vazirmatn", on_release=lambda *_: dialog.dismiss()),
+        ]
+        if self._allowed("payroll.employees.manage"):
+            buttons.insert(0, MDFlatButton(
+                text=rtl("➕ افزودن"), font_name="Vazirmatn",
+                on_release=lambda *_: self._personnel_add_dialog(emp_id, dialog),
+            ))
+        dialog = MDDialog(
+            title=rtl("پرونده پرسنلی"),
+            text=rtl("\n".join(lines)),
+            buttons=buttons,
+        )
+        dialog.open()
+
+    def _personnel_add_dialog(self, employee_id, parent_dialog=None):
+        choices = MDBoxLayout(orientation="vertical", spacing="8dp", size_hint_y=None)
+        choices.add_widget(MDLabel(text=rtl("نوع رکورد را انتخاب کنید:"), font_name="Vazirmatn"))
+        kinds = [
+            ("قرارداد", "contract"), ("حکم کارگزینی", "decree"),
+            ("فرد تحت تکفل", "dependent"), ("رویداد سابقه", "history"),
+            ("مزیت (عیدی/سنوات/اولاد)", "benefit"),
+            ("معافیت مالیاتی", "tax_exemption"),
+            ("تسویه‌حساب", "settlement"),
+        ]
+        for label, kind in kinds:
+            choices.add_widget(self._make_button(label, lambda k=kind: self._personnel_kind_dialog(employee_id, k)))
+        dlg = MDDialog(
+            title=rtl("افزودن به پرونده پرسنلی"),
+            text="",
+            buttons=[MDFlatButton(text=rtl("بستن"), font_name="Vazirmatn", on_release=lambda *_: dlg.dismiss())],
+        )
+        dlg.add_widget(choices)
+        dlg.open()
+
+    def _personnel_kind_dialog(self, employee_id, kind):
+        specs = {
+            "contract": [
+                ("contract_type", "نوع (permanent/temporary/part_time/project/other)", "permanent"),
+                ("start_date", "شروع (YYYY-MM-DD)", ""),
+                ("job_title", "سمت", ""),
+            ],
+            "decree": [
+                ("decree_type", "نوع حکم", "other"),
+                ("title", "عنوان *", ""),
+                ("effective_date", "تاریخ اجرا (YYYY-MM-DD)", ""),
+            ],
+            "dependent": [
+                ("full_name", "نام *", ""),
+                ("relation", "نسبت (spouse/child/...)", "child"),
+            ],
+            "history": [
+                ("event_type", "نوع رویداد", "other"),
+                ("title", "عنوان *", ""),
+                ("event_date", "تاریخ (YYYY-MM-DD)", ""),
+            ],
+            "benefit": [
+                ("kind", "نوع (eidi/seniority/child_allowance)", "eidi"),
+                ("year", "سال (شمسی)", "1403"),
+                ("months_worked", "ماه کارکرد (اختیاری)", ""),
+            ],
+            "tax_exemption": [
+                ("exemption_type", "نوع معافیت", "other"),
+                ("title", "عنوان", ""),
+                ("amount", "مبلغ ماهانه", "0"),
+            ],
+            "settlement": [
+                ("settlement_date", "تاریخ تسویه (YYYY-MM-DD)", ""),
+                ("status", "وضعیت (draft/paid)", "draft"),
+            ],
+        }
+        fields = {}
+        content = MDBoxLayout(orientation="vertical", spacing="8dp", size_hint_y=None)
+        for key, hint, default in specs[kind]:
+            f = MDTextField(hint_text=rtl(hint), font_name="Vazirmatn", text=default)
+            fields[key] = f
+            content.add_widget(f)
+
+        def _save(*_):
+            try:
+                data = {k: f.text.strip() for k, f in fields.items()}
+                data["employee_id"] = employee_id
+                if kind == "contract":
+                    if not data.get("start_date"):
+                        data.pop("start_date", None)
+                    pr.save_employee_contract(data, user=self.current_user)
+                elif kind == "decree":
+                    data["record_history"] = True
+                    if not data.get("effective_date"):
+                        data.pop("effective_date", None)
+                    pr.save_employee_decree(data, user=self.current_user)
+                elif kind == "dependent":
+                    pr.save_employee_dependent(data, user=self.current_user)
+                elif kind == "history":
+                    if not data.get("event_date"):
+                        data.pop("event_date", None)
+                    pr.add_employee_history(data, user=self.current_user)
+                elif kind == "benefit":
+                    mw = data.pop("months_worked", "")
+                    result = pr.run_benefit_calculation(
+                        data.pop("kind"), employee_id,
+                        int(data.pop("year") or 1403),
+                        months_worked=float(mw) if mw else None,
+                        user=self.current_user,
+                    )
+                    dlg.dismiss()
+                    self._show_message("نتیجه محاسبه", f"مبلغ: {result['amount']:,.0f}")
+                    return
+                elif kind == "tax_exemption":
+                    data["amount"] = float(data.get("amount") or 0)
+                    data["employee_id"] = employee_id
+                    pr.save_tax_exemption(data, user=self.current_user)
+                elif kind == "settlement":
+                    calc = pr.calculate_settlement(
+                        employee_id,
+                        settlement_date=data.get("settlement_date") or None,
+                        user=self.current_user,
+                    )
+                    pr.save_settlement(
+                        {
+                            "employee_id": employee_id,
+                            "settlement_date": data.get("settlement_date") or None,
+                            "total_amount": calc["total_amount"],
+                            "breakdown": calc["breakdown"],
+                            "status": data.get("status") or "draft",
+                        },
+                        user=self.current_user,
+                    )
+                    dlg.dismiss()
+                    self._show_message("تسویه‌حساب", f"مبلغ کل: {calc['total_amount']:,.0f}")
+                    return
+                dlg.dismiss()
+                self._show_message("موفقیت", "ثبت شد.")
+            except Exception as exc:
+                self._show_message("خطا", str(exc))
+
+        dlg = MDDialog(
+            title=rtl("ثبت رکورد پرونده"),
+            text="",
+            buttons=[
+                MDFlatButton(text=rtl("انصراف"), font_name="Vazirmatn", on_release=lambda *_: dlg.dismiss()),
+                MDRaisedButton(text=rtl("ذخیره"), font_name="Vazirmatn", on_release=_save),
+            ],
+        )
+        dlg.add_widget(content)
+        dlg.open()
+
+
+    def _mobile_export(self, kind):
+        f_year = MDTextField(hint_text=rtl("سال (مثلاً 1403)"), font_name="Vazirmatn", input_filter="int")
+        f_month = MDTextField(hint_text=rtl("ماه (۱ تا ۱۲)"), font_name="Vazirmatn", input_filter="int")
+
+        def _run(*_):
+            try:
+                year = int(f_year.text)
+                month = int(f_month.text) if f_month.text.strip() else None
+                if kind == "bank":
+                    res = pr.export_bank_file(year, month, user=self.current_user)
+                    msg = f"فایل ذخیره شد:\n{res['path']}"
+                elif kind == "insurance":
+                    rep = pr.insurance_report(year, month, user=self.current_user)
+                    msg = f"جمع بیمه: {rep['total_insurance']:,.0f}"
+                elif kind == "tax":
+                    rep = pr.tax_report(year, month=month, user=self.current_user)
+                    msg = f"جمع مالیات: {rep['total_tax']:,.0f}"
+                else:
+                    res = pr.export_tax_report_csv(year, month=month, user=self.current_user)
+                    msg = f"فایل ذخیره شد:\n{res['path']}"
+            except Exception as exc:
+                self._show_message("خطا", str(exc))
+                return
+            dlg.dismiss()
+            self._show_message("خروجی مالی", msg)
+
+        dlg = MDDialog(
+            title=rtl("خروجی مالی"),
+            text="",
+            buttons=[
+                MDFlatButton(text=rtl("انصراف"), font_name="Vazirmatn", on_release=lambda *_: dlg.dismiss()),
+                MDRaisedButton(text=rtl("اجرا"), font_name="Vazirmatn", on_release=_run),
+            ],
+        )
+        dlg.add_widget(f_year)
+        dlg.add_widget(f_month)
+        dlg.open()

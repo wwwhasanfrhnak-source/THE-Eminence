@@ -51,7 +51,7 @@ def _make_tab(permissions=None):
 def test_payroll_tab_builds_all_subtabs_for_admin():
     root, tab = _make_tab(None)
     try:
-        for key in ("runs", "employees", "attendance", "loans", "rules", "reports", "settings"):
+        for key in ("runs", "employees", "attendance", "loans", "leave", "rules", "reports", "settings"):
             tab._switch_sub_tab(key)
             root.update_idletasks()
         assert tab.btn_new_run.winfo_exists()
@@ -70,6 +70,7 @@ def test_payroll_tab_hides_management_actions_without_permissions():
         assert tab._can("payroll.rules.manage") is False
         assert tab._can("payroll.attendance.manage") is False
         assert tab._can("payroll.settings") is False
+        assert tab._can("payroll.leave.manage") is False
         # view-only user still has the tab shell and read-only lists.
         assert tab.slips_tree.winfo_exists()
         assert tab.emp_tree.winfo_exists()

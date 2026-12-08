@@ -104,7 +104,7 @@ class FinanceTab(ScrollableFrame):
         )
         self.empty_hint.pack(side="left")
 
-        columns = ("name", "status", "income", "expense", "profit", "margin")
+        columns = ("name", "status", "income", "expense", "payroll", "profit", "margin")
         self.tree = ttk.Treeview(
             table_card.body, columns=columns, show="headings", height=6,
         )
@@ -113,6 +113,7 @@ class FinanceTab(ScrollableFrame):
             "status": "وضعیت",
             "income": "درآمد",
             "expense": "هزینه",
+            "payroll": "حقوق",
             "profit": "سود",
             "margin": "حاشیه",
         }
@@ -202,6 +203,7 @@ class FinanceTab(ScrollableFrame):
                 status_fa,
                 money_text(project['income']),
                 money_text(project['expense']),
+                money_text(project.get('payroll_cost', 0)),
                 money_text(project['profit']),
                 f"{project['margin']:.1f}%",
             ))

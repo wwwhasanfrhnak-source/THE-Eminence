@@ -222,6 +222,12 @@ class DashboardTab(ScrollableFrame):
                                        height=195)
         self.vbars_chart.pack(fill="both", expand=True)
 
+        # کارت منابع انسانی و حقوق
+        self.hr_card = SectionCard(host, "منابع انسانی و حقوق", "👥", c, height=120)
+        self.hr_card.pack(fill="x", pady=(0, TOKENS["space_md"]))
+        self.hr_body = tk.Frame(self.hr_card.content, bg=c["card"])
+        self.hr_body.pack(fill="both", expand=True, padx=10, pady=8)
+
         self.income_charts = {}
         specs = [("daily", "روند درآمد روزانه · ۳۰ روز", "area"),
                  ("weekly", "روند درآمد هفتگی · ۱۲ هفته", "area"),
@@ -283,6 +289,51 @@ class DashboardTab(ScrollableFrame):
         self._draw_hbars()
         self._draw_vbars()
         self._render_project_status(stats)
+        self._render_hr_stats()
+
+    def _render_hr_stats(self):
+        """خلاصه منابع انسانی و حقوق — بدون اختلال در داشبورد در صورت نبود داده."""
+        c = self.colors
+        family = _family(c)
+        for widget in self.hr_body.winfo_children():
+            widget.destroy()
+        try:
+            from electrocalc.core import payroll as pr
+
+            employees = pr.list_employees(status="active")
+            runs = pr.list_payroll_runs()
+            latest = runs[0] if runs else None
+            pending_leaves = len(
+                pr.list_leave_requests(status="pending")
+            )
+            active_loans = len(pr.list_loans(status="active"))
+            workshops = len(pr.list_workshops())
+
+            items = [
+                ("پرسنل فعال", str(len(employees))),
+                ("دوره جاری", latest.get("period_name", "—") if latest else "—"),
+                ("جمع خالص", money_text(latest.get("total_net", 0)) if latest else "—"),
+                ("مرخصی در انتظار", str(pending_leaves)),
+                ("وام فعال", str(active_loans)),
+                ("کارگاه", str(workshops)),
+            ]
+            for idx, (label, value) in enumerate(items):
+                cell = tk.Frame(self.hr_body, bg=c["card"])
+                cell.grid(row=0, column=idx, sticky="nsew", padx=4)
+                self.hr_body.columnconfigure(idx, weight=1)
+                tk.Label(
+                    cell, text=value, bg=c["card"], fg=c["text"],
+                    font=ui_font(family, 13, "bold"),
+                ).pack()
+                tk.Label(
+                    cell, text=label, bg=c["card"], fg=c["muted"],
+                    font=ui_font(family, 8),
+                ).pack()
+        except Exception:
+            tk.Label(
+                self.hr_body, text="داده‌ای برای نمایش وجود ندارد",
+                bg=c["card"], fg=c["muted"], font=ui_font(family, 9),
+            ).pack()
 
     # --------------------------------------------------------- project card
     def _render_project_status(self, stats):

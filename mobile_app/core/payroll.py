@@ -125,6 +125,61 @@ __all__ = [
     "get_due_loan_installments",
     "get_employee_loan_balance",
     "loan_summary",
+    "leave_type_catalog",
+    "get_leave_request",
+    "list_leave_requests",
+    "create_leave_request",
+    "update_leave_request",
+    "delete_leave_request",
+    "approve_leave_request",
+    "reject_leave_request",
+    "cancel_leave_request",
+    "set_leave_balance",
+    "list_leave_balances",
+    "leave_balance_summary",
+    "list_workshops",
+    "get_workshop",
+    "save_workshop",
+    "delete_workshop",
+    "list_contract_items",
+    "save_contract_item",
+    "delete_contract_item",
+    "assign_work",
+    "get_work_assignment",
+    "list_work_assignments",
+    "end_work_assignment",
+    "workshop_payroll_report",
+    "list_employee_contracts",
+    "save_employee_contract",
+    "list_employee_decrees",
+    "save_employee_decree",
+    "list_employee_dependents",
+    "save_employee_dependent",
+    "delete_employee_dependent",
+    "list_employee_history",
+    "add_employee_history",
+    "personnel_file_summary",
+    "calculate_eidi",
+    "calculate_seniority",
+    "calculate_child_allowance",
+    "list_payroll_benefits",
+    "save_payroll_benefit",
+    "run_benefit_calculation",
+    "benefits_summary",
+    "list_tax_exemptions",
+    "save_tax_exemption",
+    "employee_tax_exemption_total",
+    "list_tax_documents",
+    "save_tax_document",
+    "build_tax_document_from_slips",
+    "export_bank_file",
+    "insurance_report",
+    "tax_report",
+    "export_tax_report_csv",
+    "calculate_settlement",
+    "save_settlement",
+    "get_settlement",
+    "list_settlements",
 ]
 
 
@@ -194,3 +249,58 @@ record_loan_payment = _forward("record_loan_payment")
 get_due_loan_installments = _forward("get_due_loan_installments")
 get_employee_loan_balance = _forward("get_employee_loan_balance")
 loan_summary = _forward("loan_summary")
+leave_type_catalog = _forward("leave_type_catalog")
+get_leave_request = _forward("get_leave_request")
+list_leave_requests = _forward("list_leave_requests")
+create_leave_request = _forward("create_leave_request")
+update_leave_request = _forward("update_leave_request")
+delete_leave_request = _forward("delete_leave_request")
+approve_leave_request = _forward("approve_leave_request")
+reject_leave_request = _forward("reject_leave_request")
+cancel_leave_request = _forward("cancel_leave_request")
+set_leave_balance = _forward("set_leave_balance")
+list_leave_balances = _forward("list_leave_balances")
+leave_balance_summary = _forward("leave_balance_summary")
+list_workshops = _forward("list_workshops")
+get_workshop = _forward("get_workshop")
+save_workshop = _forward("save_workshop")
+delete_workshop = _forward("delete_workshop")
+list_contract_items = _forward("list_contract_items")
+save_contract_item = _forward("save_contract_item")
+delete_contract_item = _forward("delete_contract_item")
+assign_work = _forward("assign_work")
+get_work_assignment = _forward("get_work_assignment")
+list_work_assignments = _forward("list_work_assignments")
+end_work_assignment = _forward("end_work_assignment")
+workshop_payroll_report = _forward("workshop_payroll_report")
+list_employee_contracts = _forward("list_employee_contracts")
+save_employee_contract = _forward("save_employee_contract")
+list_employee_decrees = _forward("list_employee_decrees")
+save_employee_decree = _forward("save_employee_decree")
+list_employee_dependents = _forward("list_employee_dependents")
+save_employee_dependent = _forward("save_employee_dependent")
+delete_employee_dependent = _forward("delete_employee_dependent")
+list_employee_history = _forward("list_employee_history")
+add_employee_history = _forward("add_employee_history")
+personnel_file_summary = _forward("personnel_file_summary")
+calculate_eidi = _forward("calculate_eidi")
+calculate_seniority = _forward("calculate_seniority")
+calculate_child_allowance = _forward("calculate_child_allowance")
+list_payroll_benefits = _forward("list_payroll_benefits")
+save_payroll_benefit = _forward("save_payroll_benefit")
+run_benefit_calculation = _forward("run_benefit_calculation")
+benefits_summary = _forward("benefits_summary")
+list_tax_exemptions = _forward("list_tax_exemptions")
+save_tax_exemption = _forward("save_tax_exemption")
+employee_tax_exemption_total = _forward("employee_tax_exemption_total")
+list_tax_documents = _forward("list_tax_documents")
+save_tax_document = _forward("save_tax_document")
+build_tax_document_from_slips = _forward("build_tax_document_from_slips")
+export_bank_file = _forward("export_bank_file")
+insurance_report = _forward("insurance_report")
+tax_report = _forward("tax_report")
+export_tax_report_csv = _forward("export_tax_report_csv")
+calculate_settlement = _forward("calculate_settlement")
+save_settlement = _forward("save_settlement")
+get_settlement = _forward("get_settlement")
+list_settlements = _forward("list_settlements")

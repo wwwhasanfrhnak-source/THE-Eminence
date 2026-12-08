@@ -11,7 +11,7 @@ from pathlib import Path
 
 DATABASE_NAME = "electrocalc.db"
 CACHE_STAMP_KEY = "mobile_user_cache_updated_at"
-DATABASE_SCHEMA_VERSION = 2
+DATABASE_SCHEMA_VERSION = 3
 
 PROJECT_STATUSES = {
     "planned": "برنامه‌ریزی‌شده",
@@ -298,6 +298,9 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
             ("last_ping", "TEXT NOT NULL DEFAULT ''"),
             ("is_active", "INTEGER DEFAULT 1"),
         ),
+        "attendance_records": (
+            ("leave_request_id", "INTEGER"),
+        ),
         "app_settings": (
             ("value", "TEXT"),
             ("updated_at", "TEXT"),
@@ -554,6 +557,86 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
                 "idx_loan_installments_due",
                 "payroll_loan_installments",
                 "payroll_loan_installments(due_date, status)",
+            ),
+            (
+                "idx_leave_requests_emp",
+                "leave_requests",
+                "leave_requests(employee_id)",
+            ),
+            (
+                "idx_leave_requests_status",
+                "leave_requests",
+                "leave_requests(status)",
+            ),
+            (
+                "idx_leave_requests_dates",
+                "leave_requests",
+                "leave_requests(start_date, end_date)",
+            ),
+            (
+                "idx_leave_balances_emp",
+                "leave_balances",
+                "leave_balances(employee_id, year)",
+            ),
+            (
+                "idx_workshops_status",
+                "workshops",
+                "workshops(status)",
+            ),
+            (
+                "idx_contract_items_ws",
+                "contract_items",
+                "contract_items(workshop_id)",
+            ),
+            (
+                "idx_emp_assign_emp",
+                "employee_work_assignments",
+                "employee_work_assignments(employee_id)",
+            ),
+            (
+                "idx_emp_assign_ws",
+                "employee_work_assignments",
+                "employee_work_assignments(workshop_id)",
+            ),
+            (
+                "idx_emp_contracts",
+                "employee_contracts",
+                "employee_contracts(employee_id)",
+            ),
+            (
+                "idx_emp_decrees",
+                "employee_decrees",
+                "employee_decrees(employee_id)",
+            ),
+            (
+                "idx_emp_dependents",
+                "employee_dependents",
+                "employee_dependents(employee_id)",
+            ),
+            (
+                "idx_emp_history",
+                "employee_history",
+                "employee_history(employee_id)",
+            ),
+            (
+                "idx_payroll_benefits_emp",
+                "payroll_benefits",
+                "payroll_benefits(employee_id, year)",
+            ),
+            (
+                "idx_tax_exemptions_emp",
+                "tax_exemptions",
+                "tax_exemptions(employee_id)",
+            ),
+            (
+                "idx_tax_documents_emp",
+                "tax_documents",
+                "tax_documents(employee_id, year)",
+            ),
+            (
+                "idx_emp_settlements",
+                "employee_settlements",
+                "employee_settlements(employee_id)",
             ),
         )
         for index_name, table, target in index_specs:
@@ -1275,6 +1358,242 @@ def initialize_database() -> Path:
                 updated_at TEXT,
                 FOREIGN KEY (loan_id) REFERENCES payroll_loans(id) ON DELETE CASCADE,
                 UNIQUE(loan_id, installment_no)
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS leave_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                employee_id INTEGER NOT NULL,
+                leave_type TEXT NOT NULL,
+                title TEXT,
+                start_date TEXT NOT NULL,
+                end_date TEXT NOT NULL,
+                hours REAL DEFAULT 0,
+                days REAL DEFAULT 0,
+                is_hourly INTEGER DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'pending',
+                reason TEXT,
+                approved_by TEXT,
+                approved_at TEXT,
+                rejection_reason TEXT,
+                applied_to_attendance INTEGER DEFAULT 0,
+                created_by TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT,
+                FOREIGN KEY (employee_id) REFERENCES employees(id)
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS leave_balances (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                employee_id INTEGER NOT NULL,
+                leave_type TEXT NOT NULL,
+                year INTEGER NOT NULL,
+                entitled_days REAL DEFAULT 0,
+                used_days REAL DEFAULT 0,
+                notes TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT,
+                UNIQUE(employee_id, leave_type, year),
+                FOREIGN KEY (employee_id) REFERENCES employees(id)
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS workshops (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                code TEXT,
+                title TEXT NOT NULL,
+                location TEXT,
+                manager_name TEXT,
+                status TEXT NOT NULL DEFAULT 'active',
+                notes TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS contract_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                workshop_id INTEGER,
+                contract_no TEXT,
+                title TEXT NOT NULL,
+                description TEXT,
+                unit TEXT,
+                quantity REAL DEFAULT 0,
+                unit_price REAL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'active',
+                start_date TEXT,
+                end_date TEXT,
+                notes TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT,
+                FOREIGN KEY (workshop_id) REFERENCES workshops(id)
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS employee_work_assignments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                employee_id INTEGER NOT NULL,
+                workshop_id INTEGER,
+                contract_item_id INTEGER,
+                start_date TEXT NOT NULL,
+                end_date TEXT,
+                allocation_percent REAL DEFAULT 100,
+                notes TEXT,
+                created_by TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT,
+                FOREIGN KEY (employee_id) REFERENCES employees(id),
+                FOREIGN KEY (workshop_id) REFERENCES workshops(id),
+                FOREIGN KEY (contract_item_id) REFERENCES contract_items(id)
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS employee_contracts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                employee_id INTEGER NOT NULL,
+                contract_no TEXT,
+                contract_type TEXT NOT NULL DEFAULT 'permanent',
+                start_date TEXT,
+                end_date TEXT,
+                work_location TEXT,
+                job_title TEXT,
+                notes TEXT,
+                status TEXT NOT NULL DEFAULT 'active',
+                created_by TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT,
+                FOREIGN KEY (employee_id) REFERENCES employees(id)
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS employee_decrees (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                employee_id INTEGER NOT NULL,
+                decree_no TEXT,
+                decree_type TEXT NOT NULL DEFAULT 'other',
+                title TEXT NOT NULL,
+                description TEXT,
+                issue_date TEXT,
+                effective_date TEXT,
+                status TEXT NOT NULL DEFAULT 'active',
+                created_by TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT,
+                FOREIGN KEY (employee_id) REFERENCES employees(id)
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS employee_dependents (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                employee_id INTEGER NOT NULL,
+                full_name TEXT NOT NULL,
+                relation TEXT,
+                national_id TEXT,
+                birth_date TEXT,
+                is_insured INTEGER NOT NULL DEFAULT 0,
+                notes TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT,
+                FOREIGN KEY (employee_id) REFERENCES employees(id)
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS employee_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                employee_id INTEGER NOT NULL,
+                event_type TEXT NOT NULL DEFAULT 'other',
+                event_date TEXT,
+                title TEXT NOT NULL,
+                from_value TEXT,
+                to_value TEXT,
+                description TEXT,
+                decree_id INTEGER,
+                created_by TEXT,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (employee_id) REFERENCES employees(id),
+                FOREIGN KEY (decree_id) REFERENCES employee_decrees(id)
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS payroll_benefits (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                employee_id INTEGER NOT NULL,
+                year INTEGER NOT NULL,
+                kind TEXT NOT NULL,
+                amount REAL NOT NULL DEFAULT 0,
+                base_amount REAL DEFAULT 0,
+                factor REAL DEFAULT 0,
+                notes TEXT,
+                created_by TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT,
+                UNIQUE(employee_id, year, kind),
+                FOREIGN KEY (employee_id) REFERENCES employees(id)
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS tax_exemptions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                employee_id INTEGER NOT NULL,
+                exemption_type TEXT NOT NULL DEFAULT 'other',
+                title TEXT,
+                amount REAL NOT NULL DEFAULT 0,
+                period_start TEXT,
+                period_end TEXT,
+                status TEXT NOT NULL DEFAULT 'active',
+                notes TEXT,
+                created_by TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT,
+                FOREIGN KEY (employee_id) REFERENCES employees(id)
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS tax_documents (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                employee_id INTEGER NOT NULL,
+                year INTEGER NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'withholding',
+                total_income REAL DEFAULT 0,
+                total_tax REAL DEFAULT 0,
+                total_insurance REAL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'draft',
+                issued_date TEXT,
+                notes TEXT,
+                created_by TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT,
+                UNIQUE(employee_id, year, kind),
+                FOREIGN KEY (employee_id) REFERENCES employees(id)
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS employee_settlements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                employee_id INTEGER NOT NULL,
+                settlement_date TEXT NOT NULL,
+                total_amount REAL NOT NULL DEFAULT 0,
+                breakdown_json TEXT,
+                status TEXT NOT NULL DEFAULT 'draft',
+                notes TEXT,
+                created_by TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT,
+                FOREIGN KEY (employee_id) REFERENCES employees(id)
             )
         """)
 

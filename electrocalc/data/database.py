@@ -11,7 +11,7 @@ from electrocalc.utils.paths import db_path
 # تشخیص مسیر دیتابیس
 # ========================================================
 DB_FILE = db_path()
-DATABASE_SCHEMA_VERSION = 1
+DATABASE_SCHEMA_VERSION = 2
 
 
 # ========================================================
@@ -710,6 +710,248 @@ def init_db() -> None:
         )
     """)
 
+    # مرخصی، غیبت و مأموریت پرسنل + مانده استحقاقی سالانه
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS leave_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id INTEGER NOT NULL,
+            leave_type TEXT NOT NULL,
+            title TEXT,
+            start_date TEXT NOT NULL,
+            end_date TEXT NOT NULL,
+            hours REAL DEFAULT 0,
+            days REAL DEFAULT 0,
+            is_hourly INTEGER DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'pending',
+            reason TEXT,
+            approved_by TEXT,
+            approved_at TEXT,
+            rejection_reason TEXT,
+            applied_to_attendance INTEGER DEFAULT 0,
+            created_by TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT,
+            FOREIGN KEY (employee_id) REFERENCES employees(id)
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS leave_balances (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id INTEGER NOT NULL,
+            leave_type TEXT NOT NULL,
+            year INTEGER NOT NULL,
+            entitled_days REAL DEFAULT 0,
+            used_days REAL DEFAULT 0,
+            notes TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT,
+            UNIQUE(employee_id, leave_type, year),
+            FOREIGN KEY (employee_id) REFERENCES employees(id)
+        )
+    """)
+
+    # کارگاه‌ها، ردیف‌های پیمان و تخصیص کارکنان
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS workshops (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            code TEXT,
+            title TEXT NOT NULL,
+            location TEXT,
+            manager_name TEXT,
+            status TEXT NOT NULL DEFAULT 'active',
+            notes TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS contract_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            workshop_id INTEGER,
+            contract_no TEXT,
+            title TEXT NOT NULL,
+            description TEXT,
+            unit TEXT,
+            quantity REAL DEFAULT 0,
+            unit_price REAL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'active',
+            start_date TEXT,
+            end_date TEXT,
+            notes TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT,
+            FOREIGN KEY (workshop_id) REFERENCES workshops(id)
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS employee_work_assignments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id INTEGER NOT NULL,
+            workshop_id INTEGER,
+            contract_item_id INTEGER,
+            start_date TEXT NOT NULL,
+            end_date TEXT,
+            allocation_percent REAL DEFAULT 100,
+            notes TEXT,
+            created_by TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT,
+            FOREIGN KEY (employee_id) REFERENCES employees(id),
+            FOREIGN KEY (workshop_id) REFERENCES workshops(id),
+            FOREIGN KEY (contract_item_id) REFERENCES contract_items(id)
+        )
+    """)
+
+    # پرونده پرسنلی: قراردادها، احکام کارگزینی، افراد تحت تکفل و سوابق استخدامی
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS employee_contracts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id INTEGER NOT NULL,
+            contract_no TEXT,
+            contract_type TEXT NOT NULL DEFAULT 'permanent',
+            start_date TEXT,
+            end_date TEXT,
+            work_location TEXT,
+            job_title TEXT,
+            notes TEXT,
+            status TEXT NOT NULL DEFAULT 'active',
+            created_by TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT,
+            FOREIGN KEY (employee_id) REFERENCES employees(id)
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS employee_decrees (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id INTEGER NOT NULL,
+            decree_no TEXT,
+            decree_type TEXT NOT NULL DEFAULT 'other',
+            title TEXT NOT NULL,
+            description TEXT,
+            issue_date TEXT,
+            effective_date TEXT,
+            status TEXT NOT NULL DEFAULT 'active',
+            created_by TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT,
+            FOREIGN KEY (employee_id) REFERENCES employees(id)
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS employee_dependents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id INTEGER NOT NULL,
+            full_name TEXT NOT NULL,
+            relation TEXT,
+            national_id TEXT,
+            birth_date TEXT,
+            is_insured INTEGER NOT NULL DEFAULT 0,
+            notes TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT,
+            FOREIGN KEY (employee_id) REFERENCES employees(id)
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS employee_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id INTEGER NOT NULL,
+            event_type TEXT NOT NULL DEFAULT 'other',
+            event_date TEXT,
+            title TEXT NOT NULL,
+            from_value TEXT,
+            to_value TEXT,
+            description TEXT,
+            decree_id INTEGER,
+            created_by TEXT,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (employee_id) REFERENCES employees(id),
+            FOREIGN KEY (decree_id) REFERENCES employee_decrees(id)
+        )
+    """)
+
+    # محاسبات مزایا: عیدی، سنوات و حق اولاد
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS payroll_benefits (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id INTEGER NOT NULL,
+            year INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            amount REAL NOT NULL DEFAULT 0,
+            base_amount REAL DEFAULT 0,
+            factor REAL DEFAULT 0,
+            notes TEXT,
+            created_by TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT,
+            UNIQUE(employee_id, year, kind),
+            FOREIGN KEY (employee_id) REFERENCES employees(id)
+        )
+    """)
+
+    # معافیت‌های مالیاتی پرسنل و اسناد مالیاتی
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS tax_exemptions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id INTEGER NOT NULL,
+            exemption_type TEXT NOT NULL DEFAULT 'other',
+            title TEXT,
+            amount REAL NOT NULL DEFAULT 0,
+            period_start TEXT,
+            period_end TEXT,
+            status TEXT NOT NULL DEFAULT 'active',
+            notes TEXT,
+            created_by TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT,
+            FOREIGN KEY (employee_id) REFERENCES employees(id)
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS tax_documents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id INTEGER NOT NULL,
+            year INTEGER NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'withholding',
+            total_income REAL DEFAULT 0,
+            total_tax REAL DEFAULT 0,
+            total_insurance REAL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'draft',
+            issued_date TEXT,
+            notes TEXT,
+            created_by TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT,
+            UNIQUE(employee_id, year, kind),
+            FOREIGN KEY (employee_id) REFERENCES employees(id)
+        )
+    """)
+
+    # تسویه‌حساب کارکنان
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS employee_settlements (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id INTEGER NOT NULL,
+            settlement_date TEXT NOT NULL,
+            total_amount REAL NOT NULL DEFAULT 0,
+            breakdown_json TEXT,
+            status TEXT NOT NULL DEFAULT 'draft',
+            notes TEXT,
+            created_by TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT,
+            FOREIGN KEY (employee_id) REFERENCES employees(id)
+        )
+    """)
+
     # ========================================================
     # sync_log — لاگ همگام‌سازی
     # ========================================================
@@ -817,6 +1059,14 @@ def init_db() -> None:
                 f"ALTER TABLE payroll_slips ADD COLUMN {column} {definition}"
             )
 
+    # پیوند رکوردهای حضور به درخواست مرخصی/مأموریت برای برگشت‌پذیری
+    cur.execute("PRAGMA table_info(attendance_records)")
+    attendance_cols = [r[1] for r in cur.fetchall()]
+    if "leave_request_id" not in attendance_cols:
+        cur.execute(
+            "ALTER TABLE attendance_records ADD COLUMN leave_request_id INTEGER"
+        )
+
     # جدول‌های حقوق در نسخه‌های قبلی ممکن است بدون UNIQUE employee/work_date
     # ساخته شده باشند. فقط در نبود رکورد تکراری ایندکس یکتا اضافه می‌شود تا
     # داده‌های تاریخی دست‌نخورده بمانند و ON CONFLICT سرویس همیشه معتبر باشد.
@@ -893,6 +1143,22 @@ def init_db() -> None:
         "CREATE INDEX IF NOT EXISTS idx_payroll_loans_status ON payroll_loans(status)",
         "CREATE INDEX IF NOT EXISTS idx_loan_installments_loan ON payroll_loan_installments(loan_id)",
         "CREATE INDEX IF NOT EXISTS idx_loan_installments_due ON payroll_loan_installments(due_date, status)",
+        "CREATE INDEX IF NOT EXISTS idx_leave_requests_emp ON leave_requests(employee_id)",
+        "CREATE INDEX IF NOT EXISTS idx_leave_requests_status ON leave_requests(status)",
+        "CREATE INDEX IF NOT EXISTS idx_leave_requests_dates ON leave_requests(start_date, end_date)",
+        "CREATE INDEX IF NOT EXISTS idx_leave_balances_emp ON leave_balances(employee_id, year)",
+        "CREATE INDEX IF NOT EXISTS idx_workshops_status ON workshops(status)",
+        "CREATE INDEX IF NOT EXISTS idx_contract_items_ws ON contract_items(workshop_id)",
+        "CREATE INDEX IF NOT EXISTS idx_emp_assign_emp ON employee_work_assignments(employee_id)",
+        "CREATE INDEX IF NOT EXISTS idx_emp_assign_ws ON employee_work_assignments(workshop_id)",
+        "CREATE INDEX IF NOT EXISTS idx_emp_contracts ON employee_contracts(employee_id)",
+        "CREATE INDEX IF NOT EXISTS idx_emp_decrees ON employee_decrees(employee_id)",
+        "CREATE INDEX IF NOT EXISTS idx_emp_dependents ON employee_dependents(employee_id)",
+        "CREATE INDEX IF NOT EXISTS idx_emp_history ON employee_history(employee_id)",
+        "CREATE INDEX IF NOT EXISTS idx_payroll_benefits_emp ON payroll_benefits(employee_id, year)",
+        "CREATE INDEX IF NOT EXISTS idx_tax_exemptions_emp ON tax_exemptions(employee_id)",
+        "CREATE INDEX IF NOT EXISTS idx_tax_documents_emp ON tax_documents(employee_id, year)",
+        "CREATE INDEX IF NOT EXISTS idx_emp_settlements ON employee_settlements(employee_id)",
     ]
     try:
         for sql in indexes:

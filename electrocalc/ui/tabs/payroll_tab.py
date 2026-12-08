@@ -78,6 +78,9 @@ class PayrollTab(ScrollableFrame):
         self.btn_new_emp = pill_button(header.actions, "پرسنل جدید", command=self._show_new_employee_dialog)
         self.btn_new_emp.pack(side="left", padx=4)
 
+        self.btn_exports = pill_button(header.actions, "خروجی‌های مالی", command=self._show_exports_dialog)
+        self.btn_exports.pack(side="left", padx=4)
+
         # کنترل سگمنتد تب‌ها
         self.segments = SegmentedControl(
             header.actions, p,
@@ -86,6 +89,8 @@ class PayrollTab(ScrollableFrame):
                 ("employees", "پرسنل"),
                 ("attendance", "حضور و شیفت"),
                 ("loans", "وام و مساعده"),
+                ("leave", "مرخصی و مأموریت"),
+                ("workshops", "کارگاه و پیمان"),
                 ("rules", "قوانین و فرمول"),
                 ("reports", "گزارش‌ها"),
                 ("settings", "تنظیمات"),
@@ -124,6 +129,8 @@ class PayrollTab(ScrollableFrame):
         self._build_employees_view()
         self._build_attendance_view()
         self._build_loans_view()
+        self._build_leave_view()
+        self._build_workshops_view()
         self._build_rules_view()
         self._build_reports_view()
         self._build_config_view()
@@ -252,6 +259,11 @@ class PayrollTab(ScrollableFrame):
             command=self._delete_selected_employee, size=(22, 22),
         )
         self.btn_del_emp.pack(side="left", padx=4)
+
+        self.btn_personnel_file = pill_button(
+            bar_inner, "پرونده پرسنلی", command=self._personnel_file_selected,
+        )
+        self.btn_personnel_file.pack(side="left", padx=4)
 
         table_card = SurfaceCard(self.employees_frame, p, title="لیست پرسنل شرکت")
         table_card.pack(fill="both", expand=True)
@@ -980,6 +992,8 @@ class PayrollTab(ScrollableFrame):
             self.employees_frame,
             self.attendance_frame,
             self.loans_frame,
+            self.leave_frame,
+            self.workshops_frame,
             self.rules_frame,
             self.reports_frame,
             self.settings_frame,
@@ -999,6 +1013,12 @@ class PayrollTab(ScrollableFrame):
         elif tab_key == "loans":
             self.loans_frame.pack(fill="both", expand=True)
             self._refresh_loans()
+        elif tab_key == "leave":
+            self.leave_frame.pack(fill="both", expand=True)
+            self._refresh_leave()
+        elif tab_key == "workshops":
+            self.workshops_frame.pack(fill="both", expand=True)
+            self._refresh_workshops()
         elif tab_key == "rules":
             self.rules_frame.pack(fill="both", expand=True)
             self._refresh_rules()
@@ -1022,6 +1042,10 @@ class PayrollTab(ScrollableFrame):
             self._refresh_attendance()
         elif self.current_tab == "loans":
             self._refresh_loans()
+        elif self.current_tab == "leave":
+            self._refresh_leave()
+        elif self.current_tab == "workshops":
+            self._refresh_workshops()
         elif self.current_tab == "rules":
             self._refresh_rules()
         elif self.current_tab == "reports":
@@ -1144,6 +1168,8 @@ class PayrollTab(ScrollableFrame):
             getattr(self, "btn_edit_emp", None): self._can("payroll.employees.manage"),
             getattr(self, "btn_del_emp", None): self._can("payroll.employees.manage"),
             getattr(self, "btn_salary_history", None): self._can("payroll.view") or self._can("payroll.employees.manage"),
+            getattr(self, "btn_personnel_file", None): self._can("payroll.view"),
+            getattr(self, "btn_exports", None): self._can("payroll.export") or self._can("payroll.view"),
             getattr(self, "btn_save_attendance", None): self._can("payroll.attendance.manage"),
             getattr(self, "btn_shift", None): self._can("payroll.attendance.manage"),
             getattr(self, "btn_new_loan", None): self._can("payroll.loans.manage"),
@@ -1151,6 +1177,17 @@ class PayrollTab(ScrollableFrame):
             getattr(self, "btn_pay_installment", None): self._can("payroll.loans.manage"),
             getattr(self, "btn_settle_loan", None): self._can("payroll.loans.manage"),
             getattr(self, "btn_cancel_loan", None): self._can("payroll.loans.manage"),
+            getattr(self, "btn_new_leave", None): self._can("payroll.leave.manage"),
+            getattr(self, "btn_edit_leave", None): self._can("payroll.leave.manage"),
+            getattr(self, "btn_approve_leave", None): self._can("payroll.leave.manage"),
+            getattr(self, "btn_reject_leave", None): self._can("payroll.leave.manage"),
+            getattr(self, "btn_cancel_leave", None): self._can("payroll.leave.manage"),
+            getattr(self, "btn_leave_balance", None): self._can("payroll.leave.manage"),
+            getattr(self, "btn_new_workshop", None): self._can("payroll.workshops.manage"),
+            getattr(self, "btn_new_contract", None): self._can("payroll.workshops.manage"),
+            getattr(self, "btn_new_assignment", None): self._can("payroll.workshops.manage"),
+            getattr(self, "btn_end_assignment", None): self._can("payroll.workshops.manage"),
+            getattr(self, "btn_ws_report", None): self._can("payroll.view"),
             getattr(self, "btn_new_rule", None): self._can("payroll.rules.manage"),
             getattr(self, "btn_edit_rule", None): self._can("payroll.rules.manage"),
             getattr(self, "btn_delete_rule", None): self._can("payroll.rules.manage"),
@@ -1250,6 +1287,18 @@ class PayrollTab(ScrollableFrame):
         v_month = tk.StringVar(value="1")
         tk.Entry(d, textvariable=v_month, font=fa(9), width=15).pack(padx=15, pady=2)
 
+        tk.Label(d, text="پروژه (اختیاری — برای گزارش مالی):", font=fa(9, "bold"), bg=p["bg"], fg=p["text"]).pack(anchor="e", padx=15, pady=(8, 2))
+        try:
+            from electrocalc.core import projects as projects_core
+            projects = projects_core.list_projects()
+        except Exception:
+            projects = []
+        proj_labels = ["—"] + [f"{prj.get('name')} (#{prj.get('id')})" for prj in projects]
+        proj_map = {f"{prj.get('name')} (#{prj.get('id')})": prj.get("id") for prj in projects}
+        v_project = tk.StringVar(value="—")
+        ttk.Combobox(d, textvariable=v_project, values=proj_labels,
+                     state="readonly", font=fa(9), width=30).pack(padx=15, pady=2)
+
         def _save():
             try:
                 run = pr.create_payroll_run(
@@ -1257,6 +1306,7 @@ class PayrollTab(ScrollableFrame):
                     year=int(v_year.get().strip()),
                     month=int(v_month.get().strip()),
                     created_by=self.current_user.get("username", "admin"),
+                    project_id=proj_map.get(v_project.get()),
                     user=self.current_user,
                 )
                 d.destroy()
@@ -1565,3 +1615,1185 @@ class PayrollTab(ScrollableFrame):
             messagebox.showinfo("موفقیت اکسل", f"لیست حقوق و دستمزد در فایل اکسل ذخیره شد:\n{path}")
         except Exception as e:
             messagebox.showerror("خطا", f"خطا در ایجاد اکسل: {e}")
+
+    # ====================================================
+    # ۸) زیرتب مرخصی، غیبت و مأموریت
+    # ====================================================
+    def _build_leave_view(self):
+        p = self.palette
+        self.leave_frame = tk.Frame(self.content_container, bg=p["bg"])
+
+        top_bar = tk.Frame(self.leave_frame, bg=p["bg"])
+        top_bar.pack(fill="x", padx=10, pady=(10, 4))
+        bar_inner = tk.Frame(top_bar, bg=p["card"], padx=10, pady=8)
+        bar_inner.pack(fill="x")
+
+        tk.Label(bar_inner, text="پرسنل:", font=fa(9, "bold"), bg=p["card"], fg=p["text"]).pack(side="right", padx=4)
+        self.leave_emp_var = tk.StringVar(value="همه پرسنل")
+        self.leave_emp_combo = ttk.Combobox(bar_inner, textvariable=self.leave_emp_var, state="readonly", font=fa(9), width=28)
+        self.leave_emp_combo.pack(side="right", padx=4)
+        self.leave_emp_combo.bind("<<ComboboxSelected>>", lambda _: self._refresh_leave())
+
+        self.leave_status_var = tk.StringVar(value="همه")
+        self.leave_status_combo = ttk.Combobox(
+            bar_inner, textvariable=self.leave_status_var,
+            values=["همه", "در انتظار", "تأییدشده", "ردشده", "لغوشده"],
+            state="readonly", font=fa(9), width=12,
+        )
+        self.leave_status_combo.pack(side="right", padx=4)
+        self.leave_status_combo.bind("<<ComboboxSelected>>", lambda _: self._refresh_leave())
+
+        self.leave_type_var = tk.StringVar(value="همه")
+        self.leave_type_combo = ttk.Combobox(bar_inner, textvariable=self.leave_type_var, state="readonly", font=fa(9), width=16)
+        self.leave_type_combo.pack(side="right", padx=4)
+        self.leave_type_combo.bind("<<ComboboxSelected>>", lambda _: self._refresh_leave())
+
+        self.btn_new_leave = pill_button(bar_inner, "درخواست جدید", command=lambda: self._show_leave_dialog())
+        self.btn_new_leave.pack(side="left", padx=4)
+        self.btn_edit_leave = icon_button(
+            bar_inner, "edit", text="ویرایش", font=fa(9, "bold"),
+            bg="#f59e0b", fg="#ffffff", bd=0, relief="flat",
+            cursor="hand2", padx=10, pady=4,
+            command=self._edit_selected_leave, size=(22, 22),
+        )
+        self.btn_edit_leave.pack(side="left", padx=4)
+        self.btn_approve_leave = icon_button(
+            bar_inner, "approve", text="تأیید", font=fa(9, "bold"),
+            bg="#10b981", fg="#ffffff", bd=0, relief="flat",
+            cursor="hand2", padx=10, pady=4,
+            command=self._approve_selected_leave, size=(22, 22),
+        )
+        self.btn_approve_leave.pack(side="left", padx=4)
+        self.btn_reject_leave = icon_button(
+            bar_inner, "delete", text="رد", font=fa(9, "bold"),
+            bg="#ef4444", fg="#ffffff", bd=0, relief="flat",
+            cursor="hand2", padx=10, pady=4,
+            command=self._reject_selected_leave, size=(22, 22),
+        )
+        self.btn_reject_leave.pack(side="left", padx=4)
+        self.btn_cancel_leave = pill_button(bar_inner, "لغو درخواست", command=self._cancel_selected_leave)
+        self.btn_cancel_leave.pack(side="left", padx=4)
+        self.btn_leave_balance = pill_button(bar_inner, "مانده استحقاقی", command=self._show_leave_balance_dialog)
+        self.btn_leave_balance.pack(side="left", padx=4)
+
+        req_card = SurfaceCard(self.leave_frame, p, title="درخواست‌های مرخصی، غیبت و مأموریت", subtitle="سوابق کارمند و وضعیت تأیید")
+        req_card.pack(fill="both", expand=True)
+
+        cols = ("id", "employee", "leave_type", "title", "start_date", "end_date", "days", "hours", "status")
+        self.leave_tree = ttk.Treeview(req_card, columns=cols, show="headings", height=10)
+        headings = {
+            "id": "شناسه", "employee": "پرسنل", "leave_type": "نوع",
+            "title": "عنوان", "start_date": "از تاریخ", "end_date": "تا تاریخ",
+            "days": "روز", "hours": "ساعت", "status": "وضعیت",
+        }
+        for c, h in headings.items():
+            self.leave_tree.heading(c, text=h)
+            self.leave_tree.column(c, width=100, anchor="center")
+        scroll_y = ttk.Scrollbar(req_card, orient="vertical", command=self.leave_tree.yview)
+        self.leave_tree.configure(yscrollcommand=scroll_y.set)
+        scroll_y.pack(side="left", fill="y")
+        self.leave_tree.pack(fill="both", expand=True, padx=8, pady=8)
+
+        bal_card = SurfaceCard(self.leave_frame, p, title="مانده استحقاقی مرخصی", subtitle="روزهای entitled/used/remaining برای هر نوع")
+        bal_card.pack(fill="both", expand=True, pady=(10, 0))
+
+        bcols = ("employee", "leave_type", "year", "entitled", "used", "remaining")
+        self.leave_bal_tree = ttk.Treeview(bal_card, columns=bcols, show="headings", height=6)
+        bheadings = {
+            "employee": "پرسنل", "leave_type": "نوع مرخصی", "year": "سال",
+            "entitled": "استحقاقی", "used": "استفاده‌شده", "remaining": "مانده",
+        }
+        for c, h in bheadings.items():
+            self.leave_bal_tree.heading(c, text=h)
+            self.leave_bal_tree.column(c, width=120, anchor="center")
+        bscroll = ttk.Scrollbar(bal_card, orient="vertical", command=self.leave_bal_tree.yview)
+        self.leave_bal_tree.configure(yscrollcommand=bscroll.set)
+        bscroll.pack(side="left", fill="y")
+        self.leave_bal_tree.pack(fill="both", expand=True, padx=8, pady=8)
+
+        self._leave_map = {}
+        self._LEAVE_STATUS_FILTER = {
+            "همه": None, "در انتظار": "pending", "تأییدشده": "approved",
+            "ردشده": "rejected", "لغوشده": "cancelled",
+        }
+
+    def _refresh_leave(self):
+        employees = pr.list_employees(user=self.current_user)
+        labels = ["همه پرسنل"] + [
+            f"{e['full_name']} ({e['personnel_code']})" for e in employees
+        ]
+        self.leave_emp_combo["values"] = labels
+        if self.leave_emp_var.get() not in labels:
+            self.leave_emp_var.set("همه پرسنل")
+
+        catalog = pr.leave_type_catalog(user=self.current_user)
+        type_labels = ["همه"] + [spec["label"] for spec in catalog.values()]
+        self.leave_type_combo["values"] = type_labels
+        if self.leave_type_var.get() not in type_labels:
+            self.leave_type_var.set("همه")
+
+        emp_id = None
+        if self.leave_emp_var.get() != "همه پرسنل":
+            emp = next(
+                (e for e in employees
+                 if f"{e['full_name']} ({e['personnel_code']})" == self.leave_emp_var.get()),
+                None,
+            )
+            emp_id = emp["id"] if emp else None
+
+        leave_type = None
+        if self.leave_type_var.get() != "همه":
+            leave_type = next(
+                (key for key, spec in catalog.items()
+                 if spec["label"] == self.leave_type_var.get()),
+                None,
+            )
+
+        requests = pr.list_leave_requests(
+            employee_id=emp_id,
+            status=self._LEAVE_STATUS_FILTER.get(self.leave_status_var.get()),
+            leave_type=leave_type,
+            user=self.current_user,
+        )
+        name_by_id = {e["id"]: f"{e['full_name']} ({e['personnel_code']})" for e in employees}
+        for item in self.leave_tree.get_children():
+            self.leave_tree.delete(item)
+        self._leave_map = {}
+        for row in requests:
+            iid = str(row["id"])
+            self._leave_map[iid] = row["id"]
+            self.leave_tree.insert("", "end", iid=iid, values=(
+                row["id"],
+                name_by_id.get(row["employee_id"], row["employee_id"]),
+                row.get("leave_type_label") or row.get("leave_type"),
+                row.get("title") or "—",
+                row.get("start_date"),
+                row.get("end_date"),
+                row.get("days"),
+                row.get("hours"),
+                row.get("status_label") or row.get("status"),
+            ))
+
+        for item in self.leave_bal_tree.get_children():
+            self.leave_bal_tree.delete(item)
+        balances = pr.list_leave_balances(employee_id=emp_id, user=self.current_user)
+        for row in balances:
+            self.leave_bal_tree.insert("", "end", values=(
+                name_by_id.get(row["employee_id"], row["employee_id"]),
+                row.get("leave_type_label") or row.get("leave_type"),
+                row.get("year"),
+                row.get("entitled_days"),
+                row.get("used_days"),
+                row.get("remaining_days"),
+            ))
+
+    def _selected_leave(self):
+        sel = self.leave_tree.selection()
+        if not sel:
+            messagebox.showwarning("هشدار", "یک درخواست را از جدول انتخاب کنید.")
+            return None
+        return pr.get_leave_request(self._leave_map.get(sel[0]), user=self.current_user)
+
+    def _approve_selected_leave(self):
+        req = self._selected_leave()
+        if not req:
+            return
+        try:
+            pr.approve_leave_request(req["id"], user=self.current_user)
+            self._refresh_leave()
+            messagebox.showinfo("موفقیت", "درخواست مرخصی تأیید و روی حضور اعمال شد.")
+        except Exception as exc:
+            messagebox.showerror("خطا", str(exc))
+
+    def _reject_selected_leave(self):
+        req = self._selected_leave()
+        if not req:
+            return
+        reason = simpledialog.askstring(
+            "رد درخواست", "دلیل رد درخواست (اختیاری):", parent=self,
+        )
+        if reason is None:
+            return
+        try:
+            pr.reject_leave_request(req["id"], reason=reason, user=self.current_user)
+            self._refresh_leave()
+            messagebox.showinfo("موفقیت", "درخواست مرخصی رد شد.")
+        except Exception as exc:
+            messagebox.showerror("خطا", str(exc))
+
+    def _cancel_selected_leave(self):
+        req = self._selected_leave()
+        if not req:
+            return
+        if req.get("status") == "approved":
+            if not messagebox.askyesno(
+                "لغو درخواست",
+                "این درخواست تأیید و روی حضور اعمال شده است.\n"
+                "با لغو، ساعت‌های آن از حضور کم و مانده برمی‌گردد. ادامه می‌دهید؟",
+            ):
+                return
+        try:
+            pr.cancel_leave_request(req["id"], user=self.current_user)
+            self._refresh_leave()
+            messagebox.showinfo("موفقیت", "درخواست مرخصی لغو شد.")
+        except Exception as exc:
+            messagebox.showerror("خطا", str(exc))
+
+    def _edit_selected_leave(self):
+        req = self._selected_leave()
+        if req:
+            self._show_leave_dialog(req)
+
+    def _show_leave_dialog(self, req=None):
+        d = tk.Toplevel(self)
+        d.title("ویرایش درخواست مرخصی" if req else "درخواست مرخصی/مأموریت جدید")
+        d.geometry("500x560")
+        d.grab_set()
+        p = self.palette
+        d.config(bg=p["bg"])
+
+        employees = pr.list_employees(status="active", user=self.current_user)
+        emp_labels = [f"{e['full_name']} ({e['personnel_code']})" for e in employees]
+        emp_map = {f"{e['full_name']} ({e['personnel_code']})": e["id"] for e in employees}
+
+        catalog = pr.leave_type_catalog(user=self.current_user)
+        type_items = list(catalog.items())
+
+        f_emp = tk.Frame(d, bg=p["bg"])
+        f_emp.pack(fill="x", padx=15, pady=6)
+        tk.Label(f_emp, text="پرسنل:", font=fa(9, "bold"), bg=p["bg"], fg=p["text"], width=18, anchor="e").pack(side="right")
+        v_emp = tk.StringVar()
+        if req:
+            v_emp.set(f"{req.get('full_name') or ''} ({req.get('personnel_code') or ''})")
+        elif emp_labels:
+            v_emp.set(emp_labels[0])
+        cb_emp = ttk.Combobox(f_emp, textvariable=v_emp, values=emp_labels, state="readonly", font=fa(9), width=26)
+        cb_emp.pack(side="right", padx=6)
+        if req:
+            cb_emp.configure(state="disabled")
+
+        f_type = tk.Frame(d, bg=p["bg"])
+        f_type.pack(fill="x", padx=15, pady=4)
+        tk.Label(f_type, text="نوع مرخصی:", font=fa(9, "bold"), bg=p["bg"], fg=p["text"], width=18, anchor="e").pack(side="right")
+        type_labels = [spec["label"] for _, spec in type_items]
+        v_type = tk.StringVar(value=(req.get("leave_type_label") if req else (type_labels[0] if type_labels else "")))
+        cb_type = ttk.Combobox(f_type, textvariable=v_type, values=type_labels, state="readonly", font=fa(9), width=26)
+        cb_type.pack(side="right", padx=6)
+
+        fields = [
+            ("title", "عنوان:", (req.get("title") or "") if req else ""),
+            ("start_date", "از تاریخ (YYYY-MM-DD):", (req.get("start_date") or "") if req else __import__("datetime").date.today().isoformat()),
+            ("end_date", "تا تاریخ (YYYY-MM-DD):", (req.get("end_date") or "") if req else __import__("datetime").date.today().isoformat()),
+            ("days", "روز (برای مرخصی روزانه):", str(req.get("days") or "") if req else ""),
+            ("hours", "ساعت کل (خالی = روز×۸):", str(req.get("hours") or "") if req else ""),
+            ("reason", "دلیل:", (req.get("reason") or "") if req else ""),
+        ]
+        vars_map = {}
+        for key, lbl, init in fields:
+            f = tk.Frame(d, bg=p["bg"])
+            f.pack(fill="x", padx=15, pady=4)
+            tk.Label(f, text=lbl, font=fa(9, "bold"), bg=p["bg"], fg=p["text"], width=30, anchor="e").pack(side="right")
+            v = tk.StringVar(value=str(init or ""))
+            tk.Entry(f, textvariable=v, font=fa(9), width=24).pack(side="right", padx=6)
+            vars_map[key] = v
+
+        v_hourly = tk.BooleanVar(value=bool(req.get("is_hourly")) if req else False)
+        f_h = tk.Frame(d, bg=p["bg"])
+        f_h.pack(fill="x", padx=15, pady=4)
+        tk.Label(f_h, text="مرخصی ساعتی (تک‌روز):", font=fa(9, "bold"), bg=p["bg"], fg=p["text"], width=30, anchor="e").pack(side="right")
+        tk.Checkbutton(f_h, variable=v_hourly, bg=p["bg"]).pack(side="right", padx=6)
+
+        if req:
+            tk.Label(
+                d,
+                text="فقط درخواست‌های در انتظار قابل ویرایش هستند.",
+                font=fa(8), bg=p["bg"], fg=p["muted"],
+            ).pack(anchor="e", padx=15)
+
+        def _save():
+            try:
+                data = {k: v.get().strip() for k, v in vars_map.items()}
+                type_key = next(
+                    (key for key, spec in type_items
+                     if spec["label"] == v_type.get()),
+                    None,
+                )
+                if not type_key:
+                    raise ValueError("نوع مرخصی معتبر نیست.")
+                data["leave_type"] = type_key
+                data["is_hourly"] = v_hourly.get()
+                for num_key in ("days", "hours"):
+                    if data.get(num_key) not in (None, ""):
+                        data[num_key] = float(data[num_key])
+                    else:
+                        data.pop(num_key, None)
+                if req:
+                    pr.update_leave_request(req["id"], data, user=self.current_user)
+                else:
+                    emp_id = emp_map.get(v_emp.get())
+                    if not emp_id:
+                        raise ValueError("پرسنل معتبر انتخاب نشده است.")
+                    data["employee_id"] = emp_id
+                    pr.create_leave_request(data, user=self.current_user)
+                d.destroy()
+                self._refresh_leave()
+                messagebox.showinfo("موفقیت", "درخواست مرخصی ثبت شد.")
+            except Exception as exc:
+                messagebox.showerror("خطا", str(exc))
+
+        pill_button(d, "ذخیره", command=_save).pack(pady=15)
+
+    def _show_leave_balance_dialog(self):
+        """تعریف/ویرایش مانده استحقاقی برای پرسنل انتخابی."""
+        employees = pr.list_employees(status="active", user=self.current_user)
+        if not employees:
+            messagebox.showwarning("هشدار", "ابتدا پرسنل تعریف کنید.")
+            return
+        emp_id = None
+        if self.leave_emp_var.get() != "همه پرسنل":
+            emp = next(
+                (e for e in employees
+                 if f"{e['full_name']} ({e['personnel_code']})" == self.leave_emp_var.get()),
+                None,
+            )
+            emp_id = emp["id"] if emp else None
+        if not emp_id:
+            emp_id = employees[0]["id"]
+            self.leave_emp_var.set(
+                f"{employees[0]['full_name']} ({employees[0]['personnel_code']})"
+            )
+
+        catalog = pr.leave_type_catalog(user=self.current_user)
+        balance_types = [
+            (key, spec["label"]) for key, spec in catalog.items() if spec["balance"]
+        ]
+        if not balance_types:
+            return
+
+        d = tk.Toplevel(self)
+        d.title("مانده استحقاقی مرخصی")
+        d.geometry("420x300")
+        d.grab_set()
+        p = self.palette
+        d.config(bg=p["bg"])
+
+        f_type = tk.Frame(d, bg=p["bg"])
+        f_type.pack(fill="x", padx=15, pady=8)
+        tk.Label(f_type, text="نوع مرخصی:", font=fa(9, "bold"), bg=p["bg"], fg=p["text"], width=16, anchor="e").pack(side="right")
+        type_labels = [label for _, label in balance_types]
+        v_type = tk.StringVar(value=type_labels[0])
+        ttk.Combobox(f_type, textvariable=v_type, values=type_labels, state="readonly", font=fa(9), width=22).pack(side="right", padx=6)
+
+        f_ent = tk.Frame(d, bg=p["bg"])
+        f_ent.pack(fill="x", padx=15, pady=4)
+        tk.Label(f_ent, text="روزهای استحقاقی سالانه:", font=fa(9, "bold"), bg=p["bg"], fg=p["text"], width=22, anchor="e").pack(side="right")
+        v_ent = tk.StringVar(value="0")
+        tk.Entry(f_ent, textvariable=v_ent, font=fa(9), width=14).pack(side="right", padx=6)
+
+        f_year = tk.Frame(d, bg=p["bg"])
+        f_year.pack(fill="x", padx=15, pady=4)
+        tk.Label(f_year, text="سال (شمسی، خالی=جاری):", font=fa(9, "bold"), bg=p["bg"], fg=p["text"], width=22, anchor="e").pack(side="right")
+        v_year = tk.StringVar()
+        tk.Entry(f_year, textvariable=v_year, font=fa(9), width=14).pack(side="right", padx=6)
+
+        def _save():
+            try:
+                type_key = next(key for key, label in balance_types if label == v_type.get())
+                year_val = v_year.get().strip()
+                pr.set_leave_balance(
+                    {
+                        "employee_id": emp_id,
+                        "leave_type": type_key,
+                        "entitled_days": float(v_ent.get() or 0),
+                        "year": int(year_val) if year_val else None,
+                    },
+                    user=self.current_user,
+                )
+                d.destroy()
+                self._refresh_leave()
+                messagebox.showinfo("موفقیت", "مانده استحقاقی ثبت شد.")
+            except Exception as exc:
+                messagebox.showerror("خطا", str(exc))
+
+        pill_button(d, "ذخیره", command=_save).pack(pady=15)
+
+    # ====================================================
+    # ۹) زیرتب کارگاه‌ها، ردیف‌های پیمان و تخصیص کارکنان
+    # ====================================================
+    def _build_workshops_view(self):
+        p = self.palette
+        self.workshops_frame = tk.Frame(self.content_container, bg=p["bg"])
+
+        top_bar = tk.Frame(self.workshops_frame, bg=p["bg"])
+        top_bar.pack(fill="x", padx=10, pady=(10, 4))
+        bar_inner = tk.Frame(top_bar, bg=p["card"], padx=10, pady=8)
+        bar_inner.pack(fill="x")
+
+        self.btn_new_workshop = pill_button(
+            bar_inner, "کارگاه جدید", command=self._show_workshop_dialog,
+        )
+        self.btn_new_workshop.pack(side="left", padx=4)
+        self.btn_new_contract = pill_button(
+            bar_inner, "ردیف پیمان", command=self._show_contract_dialog,
+        )
+        self.btn_new_contract.pack(side="left", padx=4)
+        self.btn_new_assignment = pill_button(
+            bar_inner, "تخصیص پرسنل", command=self._show_assignment_dialog,
+        )
+        self.btn_new_assignment.pack(side="left", padx=4)
+        self.btn_end_assignment = pill_button(
+            bar_inner, "پایان تخصیص", command=self._end_selected_assignment,
+        )
+        self.btn_end_assignment.pack(side="left", padx=4)
+        self.btn_ws_report = pill_button(
+            bar_inner, "گزارش هزینه حقوق", command=self._show_workshop_report,
+        )
+        self.btn_ws_report.pack(side="left", padx=4)
+
+        mid = tk.Frame(self.workshops_frame, bg=p["bg"])
+        mid.pack(fill="both", expand=True, padx=10, pady=4)
+        mid.columnconfigure(0, weight=1)
+        mid.columnconfigure(1, weight=1)
+        mid.rowconfigure(0, weight=1)
+
+        left_card = SurfaceCard(
+            mid, p, title="کارگاه‌ها", subtitle="تعریف و وضعیت کارگاه‌ها",
+        )
+        left_card.grid(row=0, column=0, sticky="nsew", padx=(0, 5))
+        wcols = ("title", "code", "location", "manager", "status")
+        self.workshop_tree = ttk.Treeview(left_card, columns=wcols, show="headings", height=8)
+        for c, h in {
+            "title": "عنوان", "code": "کد", "location": "محل",
+            "manager": "مدیر", "status": "وضعیت",
+        }.items():
+            self.workshop_tree.heading(c, text=h)
+            self.workshop_tree.column(c, width=110, anchor="center")
+        self.workshop_tree.pack(fill="both", expand=True, padx=8, pady=8)
+        self.workshop_tree.bind("<<TreeviewSelect>>", self._on_workshop_select)
+
+        right_card = SurfaceCard(
+            mid, p, title="ردیف‌های پیمان", subtitle="اقلام قراردادهای کارگاه",
+        )
+        right_card.grid(row=0, column=1, sticky="nsew", padx=(5, 0))
+        ccols = ("title", "contract_no", "qty", "unit_price", "status")
+        self.contract_tree = ttk.Treeview(right_card, columns=ccols, show="headings", height=8)
+        for c, h in {
+            "title": "عنوان", "contract_no": "شماره قرارداد", "qty": "مقدار",
+            "unit_price": "فی", "status": "وضعیت",
+        }.items():
+            self.contract_tree.heading(c, text=h)
+            self.contract_tree.column(c, width=110, anchor="center")
+        self.contract_tree.pack(fill="both", expand=True, padx=8, pady=8)
+
+        assign_card = SurfaceCard(
+            self.workshops_frame, p, title="تخصیص کارکنان",
+            subtitle="تخصیص پرسنل به کارگاه یا ردیف پیمان با درصد سهم",
+        )
+        assign_card.pack(fill="both", expand=True, padx=10, pady=(4, 10))
+        acols = ("employee", "workshop", "contract_item", "start", "end", "pct", "status")
+        self.assignment_tree = ttk.Treeview(assign_card, columns=acols, show="headings", height=7)
+        for c, h in {
+            "employee": "پرسنل", "workshop": "کارگاه", "contract_item": "ردیف پیمان",
+            "start": "شروع", "end": "پایان", "pct": "٪", "status": "وضعیت",
+        }.items():
+            self.assignment_tree.heading(c, text=h)
+            self.assignment_tree.column(c, width=110, anchor="center")
+        self.assignment_tree.pack(fill="both", expand=True, padx=8, pady=8)
+
+        self._ws_map = {}
+        self._contract_map = {}
+        self._assign_map = {}
+        self._selected_workshop_id = None
+
+    def _refresh_workshops(self):
+        workshops = pr.list_workshops(user=self.current_user)
+        for item in self.workshop_tree.get_children():
+            self.workshop_tree.delete(item)
+        self._ws_map = {}
+        status_map = {"active": "فعال", "inactive": "غیرفعال"}
+        for row in workshops:
+            iid = str(row["id"])
+            self._ws_map[iid] = row["id"]
+            self.workshop_tree.insert("", "end", iid=iid, values=(
+                row.get("title"), row.get("code") or "—",
+                row.get("location") or "—", row.get("manager_name") or "—",
+                status_map.get(row.get("status"), row.get("status")),
+            ))
+        self._fill_contracts(self._selected_workshop_id)
+
+        for item in self.assignment_tree.get_children():
+            self.assignment_tree.delete(item)
+        self._assign_map = {}
+        rows = pr.list_work_assignments(user=self.current_user)
+        for row in rows:
+            iid = str(row["id"])
+            self._assign_map[iid] = row["id"]
+            self.assignment_tree.insert("", "end", iid=iid, values=(
+                row.get("employee_name") or "—",
+                row.get("workshop_title") or "—",
+                row.get("contract_item_title") or "—",
+                row.get("start_date") or "—",
+                row.get("end_date") or "—",
+                f"{row.get('allocation_percent') or 0:,.0f}",
+                "باز" if row.get("is_open") else "پایان‌یافته",
+            ))
+
+    def _on_workshop_select(self, _event=None):
+        sel = self.workshop_tree.selection()
+        self._selected_workshop_id = (
+            self._ws_map.get(sel[0]) if sel else None
+        )
+        self._fill_contracts(self._selected_workshop_id)
+
+    def _fill_contracts(self, workshop_id):
+        for item in self.contract_tree.get_children():
+            self.contract_tree.delete(item)
+        self._contract_map = {}
+        status_map = {"active": "فعال", "completed": "تکمیل‌شده", "cancelled": "باطل"}
+        for row in pr.list_contract_items(workshop_id=workshop_id, user=self.current_user):
+            iid = str(row["id"])
+            self._contract_map[iid] = row["id"]
+            self.contract_tree.insert("", "end", iid=iid, values=(
+                row.get("title"), row.get("contract_no") or "—",
+                f"{row.get('quantity') or 0:,.0f}",
+                f"{row.get('unit_price') or 0:,.0f}",
+                status_map.get(row.get("status"), row.get("status")),
+            ))
+
+    def _dialog_frame(self, title, width=460, height=420):
+        d = tk.Toplevel(self)
+        d.title(title)
+        d.geometry(f"{width}x{height}")
+        d.grab_set()
+        d.config(bg=self.palette["bg"])
+        return d
+
+    def _show_workshop_dialog(self):
+        d = self._dialog_frame("کارگاه جدید", 440, 380)
+        fields = {}
+        specs = [
+            ("code", "کد کارگاه (اختیاری):"),
+            ("title", "عنوان کارگاه *:"),
+            ("location", "محل:"),
+            ("manager_name", "مدیر کارگاه:"),
+        ]
+        for key, lbl in specs:
+            f = tk.Frame(d, bg=self.palette["bg"])
+            f.pack(fill="x", padx=15, pady=4)
+            tk.Label(f, text=lbl, font=fa(9, "bold"), bg=self.palette["bg"],
+                     fg=self.palette["text"], width=24, anchor="e").pack(side="right")
+            v = tk.StringVar()
+            tk.Entry(f, textvariable=v, font=fa(9), width=26).pack(side="right", padx=6)
+            fields[key] = v
+        f = tk.Frame(d, bg=self.palette["bg"])
+        f.pack(fill="x", padx=15, pady=4)
+        tk.Label(f, text="وضعیت:", font=fa(9, "bold"), bg=self.palette["bg"],
+                 fg=self.palette["text"], width=24, anchor="e").pack(side="right")
+        status_var = tk.StringVar(value="active")
+        ttk.Combobox(f, textvariable=status_var, values=["active", "inactive"],
+                     state="readonly", font=fa(9), width=10).pack(side="right", padx=6)
+
+        def _save():
+            try:
+                pr.save_workshop(
+                    {k: v.get().strip() for k, v in fields.items()} | {"status": status_var.get()},
+                    user=self.current_user,
+                )
+                d.destroy()
+                self._refresh_workshops()
+                messagebox.showinfo("موفقیت", "کارگاه ثبت شد.")
+            except Exception as exc:
+                messagebox.showerror("خطا", str(exc), parent=d)
+
+        pill_button(d, "ذخیره", command=_save).pack(pady=14)
+
+    def _show_contract_dialog(self):
+        workshops = pr.list_workshops(user=self.current_user)
+        if not workshops:
+            messagebox.showinfo("اطلاع", "ابتدا یک کارگاه تعریف کنید.")
+            return
+        ws_labels = [w["title"] for w in workshops]
+        ws_map = {w["title"]: w["id"] for w in workshops}
+        d = self._dialog_frame("ردیف پیمان جدید", 440, 480)
+
+        f = tk.Frame(d, bg=self.palette["bg"])
+        f.pack(fill="x", padx=15, pady=4)
+        tk.Label(f, text="کارگاه:", font=fa(9, "bold"), bg=self.palette["bg"],
+                 fg=self.palette["text"], width=24, anchor="e").pack(side="right")
+        v_ws = tk.StringVar(value=ws_labels[0])
+        ttk.Combobox(f, textvariable=v_ws, values=ws_labels, state="readonly",
+                     font=fa(9), width=24).pack(side="right", padx=6)
+
+        fields = {}
+        for key, lbl in [
+            ("title", "عنوان ردیف پیمان *:"), ("contract_no", "شماره قرارداد:"),
+            ("unit", "واحد:"), ("quantity", "مقدار:"), ("unit_price", "فی:"),
+            ("start_date", "تاریخ شروع (YYYY-MM-DD):"), ("end_date", "تاریخ پایان:"),
+        ]:
+            f = tk.Frame(d, bg=self.palette["bg"])
+            f.pack(fill="x", padx=15, pady=4)
+            tk.Label(f, text=lbl, font=fa(9, "bold"), bg=self.palette["bg"],
+                     fg=self.palette["text"], width=26, anchor="e").pack(side="right")
+            v = tk.StringVar()
+            tk.Entry(f, textvariable=v, font=fa(9), width=22).pack(side="right", padx=6)
+            fields[key] = v
+
+        def _save():
+            try:
+                data = {k: v.get().strip() for k, v in fields.items()}
+                data["workshop_id"] = ws_map[v_ws.get()]
+                for num_key in ("quantity", "unit_price"):
+                    data[num_key] = float(data[num_key]) if data[num_key] else 0
+                for date_key in ("start_date", "end_date"):
+                    if not data[date_key]:
+                        data.pop(date_key, None)
+                pr.save_contract_item(data, user=self.current_user)
+                d.destroy()
+                self._refresh_workshops()
+                messagebox.showinfo("موفقیت", "ردیف پیمان ثبت شد.")
+            except Exception as exc:
+                messagebox.showerror("خطا", str(exc), parent=d)
+
+        pill_button(d, "ذخیره", command=_save).pack(pady=14)
+
+    def _show_assignment_dialog(self):
+        employees = pr.list_employees(status="active", user=self.current_user)
+        workshops = pr.list_workshops(user=self.current_user)
+        contracts = pr.list_contract_items(user=self.current_user)
+        if not employees or not workshops:
+            messagebox.showinfo("اطلاع", "ابتدا پرسنل و کارگاه تعریف کنید.")
+            return
+        emp_labels = [f"{e['full_name']} ({e['personnel_code']})" for e in employees]
+        emp_map = {lbl: e["id"] for lbl, e in zip(emp_labels, employees)}
+        ws_labels = [w["title"] for w in workshops]
+        ws_map = {w["title"]: w["id"] for w in workshops}
+        ci_labels = ["—"] + [c["title"] for c in contracts]
+        ci_map = {c["title"]: c["id"] for c in contracts}
+
+        d = self._dialog_frame("تخصیص پرسنل به کارگاه/پیمان", 460, 460)
+
+        combos = {}
+        for key, lbl, values in [
+            ("employee", "پرسنل:", emp_labels),
+            ("workshop", "کارگاه:", ws_labels),
+            ("contract", "ردیف پیمان (اختیاری):", ci_labels),
+        ]:
+            f = tk.Frame(d, bg=self.palette["bg"])
+            f.pack(fill="x", padx=15, pady=4)
+            tk.Label(f, text=lbl, font=fa(9, "bold"), bg=self.palette["bg"],
+                     fg=self.palette["text"], width=26, anchor="e").pack(side="right")
+            v = tk.StringVar(value=values[0])
+            ttk.Combobox(f, textvariable=v, values=values, state="readonly",
+                         font=fa(9), width=26).pack(side="right", padx=6)
+            combos[key] = v
+
+        fields = {}
+        for key, lbl in [
+            ("start_date", "تاریخ شروع (YYYY-MM-DD) *:"),
+            ("end_date", "تاریخ پایان (اختیاری):"),
+            ("allocation_percent", "درصد تخصیص:"),
+        ]:
+            f = tk.Frame(d, bg=self.palette["bg"])
+            f.pack(fill="x", padx=15, pady=4)
+            tk.Label(f, text=lbl, font=fa(9, "bold"), bg=self.palette["bg"],
+                     fg=self.palette["text"], width=30, anchor="e").pack(side="right")
+            v = tk.StringVar(value="100" if key == "allocation_percent" else "")
+            tk.Entry(f, textvariable=v, font=fa(9), width=20).pack(side="right", padx=6)
+            fields[key] = v
+
+        def _save():
+            try:
+                ci = combos["contract"].get()
+                pr.assign_work(
+                    {
+                        "employee_id": emp_map[combos["employee"].get()],
+                        "workshop_id": ws_map[combos["workshop"].get()],
+                        "contract_item_id": ci_map.get(ci) if ci != "—" else None,
+                        "start_date": fields["start_date"].get().strip(),
+                        "end_date": fields["end_date"].get().strip() or None,
+                        "allocation_percent": float(fields["allocation_percent"].get() or 100),
+                    },
+                    user=self.current_user,
+                )
+                d.destroy()
+                self._refresh_workshops()
+                messagebox.showinfo("موفقیت", "تخصیص پرسنل ثبت شد.")
+            except Exception as exc:
+                messagebox.showerror("خطا", str(exc), parent=d)
+
+        pill_button(d, "ثبت تخصیص", command=_save).pack(pady=14)
+
+    def _end_selected_assignment(self):
+        sel = self.assignment_tree.selection()
+        if not sel:
+            messagebox.showwarning("هشدار", "یک تخصیص را از جدول انتخاب کنید.")
+            return
+        try:
+            pr.end_work_assignment(
+                self._assign_map.get(sel[0]), user=self.current_user,
+            )
+            self._refresh_workshops()
+            messagebox.showinfo("موفقیت", "تخصیص پایان یافت.")
+        except Exception as exc:
+            messagebox.showerror("خطا", str(exc))
+
+    def _show_workshop_report(self):
+        d = self._dialog_frame("گزارش هزینه حقوق کارگاه", 400, 300)
+        workshops = pr.list_workshops(user=self.current_user)
+        ws_labels = ["همه"] + [w["title"] for w in workshops]
+        ws_map = {w["title"]: w["id"] for w in workshops}
+
+        f = tk.Frame(d, bg=self.palette["bg"])
+        f.pack(fill="x", padx=15, pady=8)
+        tk.Label(f, text="کارگاه:", font=fa(9, "bold"), bg=self.palette["bg"],
+                 fg=self.palette["text"], width=20, anchor="e").pack(side="right")
+        v_ws = tk.StringVar(value="همه")
+        ttk.Combobox(f, textvariable=v_ws, values=ws_labels, state="readonly",
+                     font=fa(9), width=24).pack(side="right", padx=6)
+
+        f2 = tk.Frame(d, bg=self.palette["bg"])
+        f2.pack(fill="x", padx=15, pady=4)
+        tk.Label(f2, text="سال (شمسی):", font=fa(9, "bold"), bg=self.palette["bg"],
+                 fg=self.palette["text"], width=20, anchor="e").pack(side="right")
+        v_year = tk.StringVar()
+        tk.Entry(f2, textvariable=v_year, font=fa(9), width=12).pack(side="right", padx=6)
+        tk.Label(f2, text="ماه:", font=fa(9, "bold"), bg=self.palette["bg"],
+                 fg=self.palette["text"], width=8, anchor="e").pack(side="right")
+        v_month = tk.StringVar()
+        tk.Entry(f2, textvariable=v_month, font=fa(9), width=8).pack(side="right", padx=6)
+
+        def _show():
+            try:
+                year = int(v_year.get().strip())
+                month = int(v_month.get().strip())
+            except ValueError:
+                messagebox.showerror("خطا", "سال و ماه باید عدد باشند.", parent=d)
+                return
+            try:
+                report = pr.workshop_payroll_report(
+                    workshop_id=ws_map.get(v_ws.get()),
+                    year=year, month=month, user=self.current_user,
+                )
+            except Exception as exc:
+                messagebox.showerror("خطا", str(exc), parent=d)
+                return
+            d.destroy()
+            win = tk.Toplevel(self)
+            win.title("گزارش هزینه حقوق کارگاه")
+            win.geometry("760x480")
+            win.config(bg=self.palette["bg"])
+            cols = ("employee", "workshop", "gross", "net", "pct")
+            tree = ttk.Treeview(win, columns=cols, show="headings")
+            for c, h in {
+                "employee": "پرسنل", "workshop": "کارگاه",
+                "gross": "ناخالص سهم", "net": "خالص سهم", "pct": "٪",
+            }.items():
+                tree.heading(c, text=h)
+                tree.column(c, width=130, anchor="center")
+            ws_titles = {w["id"]: w["title"] for w in workshops}
+            for r in report["rows"]:
+                tree.insert("", "end", values=(
+                    r.get("employee_name") or "—",
+                    ws_titles.get(r.get("workshop_id"), "—"),
+                    f"{r['allocated_gross']:,.0f}",
+                    f"{r['allocated_net']:,.0f}",
+                    f"{r.get('allocation_percent') or 0:,.0f}",
+                ))
+            tree.pack(fill="both", expand=True, padx=10, pady=10)
+            tk.Label(
+                win,
+                text=f"جمع ناخالص: {report['total_gross']:,.0f} | جمع خالص: {report['total_net']:,.0f}",
+                font=fa(11, "bold"), bg=self.palette["bg"], fg=self.palette["text"],
+            ).pack(pady=8)
+
+        pill_button(d, "نمایش", command=_show).pack(pady=14)
+
+    # ====================================================
+    # پرونده پرسنلی: قرارداد، احکام، تحت‌تکفل و سوابق
+    # ====================================================
+    def _show_personnel_file_dialog(self, employee_id):
+        summary = pr.personnel_file_summary(employee_id, user=self.current_user)
+        emp = summary["employee"]
+        d = tk.Toplevel(self)
+        d.title(f"پرونده پرسنلی — {emp.get('full_name')} ({emp.get('personnel_code')})")
+        d.geometry("820x640")
+        d.grab_set()
+        p = self.palette
+        d.config(bg=p["bg"])
+
+        tk.Label(
+            d,
+            text=f"{emp.get('full_name')} | {emp.get('personnel_code')} | {emp.get('job_title') or '—'}",
+            font=fa(12, "bold"), bg=p["bg"], fg=p["text"],
+        ).pack(pady=(10, 4))
+
+        notebook = ttk.Notebook(d)
+        notebook.pack(fill="both", expand=True, padx=10, pady=6)
+
+        contracts = summary["contracts"]
+        tab_contracts = tk.Frame(notebook, bg=p["bg"])
+        notebook.add(tab_contracts, text=f"قراردادها ({len(contracts)})")
+        ct = ttk.Treeview(
+            tab_contracts,
+            columns=("contract_no", "contract_type_label", "start_date", "end_date", "job_title", "status_label"),
+            show="headings", height=12,
+        )
+        for c, h in {
+            "contract_no": "شماره", "contract_type_label": "نوع",
+            "start_date": "شروع", "end_date": "پایان",
+            "job_title": "سمت", "status_label": "وضعیت",
+        }.items():
+            ct.heading(c, text=h)
+            ct.column(c, width=110, anchor="center")
+        ct.pack(fill="both", expand=True, padx=6, pady=6)
+        for r in contracts:
+            ct.insert("", "end", values=(
+                r.get("contract_no") or "—", r.get("contract_type_label"),
+                r.get("start_date") or "—", r.get("end_date") or "—",
+                r.get("job_title") or "—", r.get("status_label"),
+            ))
+
+        tab_decrees = tk.Frame(notebook, bg=p["bg"])
+        notebook.add(tab_decrees, text=f"احکام ({len(summary['decrees'])})")
+        dt = ttk.Treeview(
+            tab_decrees,
+            columns=("decree_no", "decree_type_label", "title", "issue_date", "effective_date", "status_label"),
+            show="headings", height=12,
+        )
+        for c, h in {
+            "decree_no": "شماره حکم", "decree_type_label": "نوع",
+            "title": "عنوان", "issue_date": "صدور", "effective_date": "اجرا",
+            "status_label": "وضعیت",
+        }.items():
+            dt.heading(c, text=h)
+            dt.column(c, width=110, anchor="center")
+        dt.pack(fill="both", expand=True, padx=6, pady=6)
+        for r in summary["decrees"]:
+            dt.insert("", "end", values=(
+                r.get("decree_no") or "—", r.get("decree_type_label"),
+                r.get("title"), r.get("issue_date") or "—",
+                r.get("effective_date") or "—", r.get("status_label"),
+            ))
+
+        tab_deps = tk.Frame(notebook, bg=p["bg"])
+        notebook.add(tab_deps, text=f"تحت تکفل ({len(summary['dependents'])})")
+        pt = ttk.Treeview(
+            tab_deps,
+            columns=("full_name", "relation_label", "national_id", "birth_date", "is_insured"),
+            show="headings", height=12,
+        )
+        for c, h in {
+            "full_name": "نام", "relation_label": "نسبت", "national_id": "کد ملی",
+            "birth_date": "تاریخ تولد", "is_insured": "بیمه",
+        }.items():
+            pt.heading(c, text=h)
+            pt.column(c, width=110, anchor="center")
+        pt.pack(fill="both", expand=True, padx=6, pady=6)
+        for r in summary["dependents"]:
+            pt.insert("", "end", values=(
+                r.get("full_name"), r.get("relation_label"),
+                r.get("national_id") or "—", r.get("birth_date") or "—",
+                "بله" if r.get("is_insured") else "خیر",
+            ))
+
+        tab_hist = tk.Frame(notebook, bg=p["bg"])
+        notebook.add(tab_hist, text=f"سوابق ({len(summary['history'])})")
+        ht = ttk.Treeview(
+            tab_hist,
+            columns=("event_date", "event_type_label", "title", "from_value", "to_value"),
+            show="headings", height=12,
+        )
+        for c, h in {
+            "event_date": "تاریخ", "event_type_label": "نوع",
+            "title": "عنوان", "from_value": "از", "to_value": "به",
+        }.items():
+            ht.heading(c, text=h)
+            ht.column(c, width=110, anchor="center")
+        ht.pack(fill="both", expand=True, padx=6, pady=6)
+        for r in summary["history"]:
+            ht.insert("", "end", values=(
+                r.get("event_date") or "—", r.get("event_type_label"),
+                r.get("title"), r.get("from_value") or "—", r.get("to_value") or "—",
+            ))
+
+        # دکمه‌های افزودن
+        if self._can("payroll.employees.manage"):
+            btn_row = tk.Frame(d, bg=p["bg"])
+            btn_row.pack(fill="x", padx=10, pady=(0, 10))
+            pill_button(btn_row, "➕ قرارداد", command=lambda: self._personnel_add(employee_id, "contract")).pack(side="left", padx=4)
+            pill_button(btn_row, "➕ حکم", command=lambda: self._personnel_add(employee_id, "decree")).pack(side="left", padx=4)
+            pill_button(btn_row, "➕ تحت تکفل", command=lambda: self._personnel_add(employee_id, "dependent")).pack(side="left", padx=4)
+            pill_button(btn_row, "➕ سابقه", command=lambda: self._personnel_add(employee_id, "history")).pack(side="left", padx=4)
+            pill_button(btn_row, "🧮 مزیت", command=lambda: self._personnel_add_extended(employee_id, "benefit")).pack(side="left", padx=4)
+            pill_button(btn_row, "🧾 معافیت مالیاتی", command=lambda: self._personnel_add_extended(employee_id, "tax_exemption")).pack(side="left", padx=4)
+            pill_button(btn_row, "💰 تسویه", command=lambda: self._personnel_add_extended(employee_id, "settlement")).pack(side="left", padx=4)
+
+    def _personnel_add(self, employee_id, kind):
+        titles = {
+            "contract": "قرارداد جدید",
+            "decree": "حکم کارگزینی جدید",
+            "dependent": "فرد تحت تکفل جدید",
+            "history": "رویداد سابقه استخدامی",
+        }
+        specs = {
+            "contract": [
+                ("contract_no", "شماره قرارداد:"), ("contract_type", "نوع (permanent/temporary/part_time/project/other):"),
+                ("start_date", "شروع (YYYY-MM-DD):"), ("end_date", "پایان:"),
+                ("job_title", "سمت:"), ("work_location", "محل کار:"),
+            ],
+            "decree": [
+                ("decree_no", "شماره حکم:"), ("decree_type", "نوع (appointment/transfer/promotion/salary/mission/discipline/termination/other):"),
+                ("title", "عنوان *:"), ("issue_date", "تاریخ صدور:"),
+                ("effective_date", "تاریخ اجرا:"), ("description", "توضیح:"),
+            ],
+            "dependent": [
+                ("full_name", "نام *:"), ("relation", "نسبت (spouse/child/father/mother/sibling/other):"),
+                ("national_id", "کد ملی:"), ("birth_date", "تاریخ تولد:"),
+            ],
+            "history": [
+                ("event_type", "نوع (hire/transfer/promotion/salary_change/contract/leave/termination/other):"),
+                ("event_date", "تاریخ (YYYY-MM-DD):"), ("title", "عنوان *:"),
+                ("from_value", "از:"), ("to_value", "به:"), ("description", "توضیح:"),
+            ],
+        }
+        d = tk.Toplevel(self)
+        d.title(titles[kind])
+        d.geometry("460x420")
+        d.grab_set()
+        p = self.palette
+        d.config(bg=p["bg"])
+        vars_map = {}
+        for key, lbl in specs[kind]:
+            f = tk.Frame(d, bg=p["bg"])
+            f.pack(fill="x", padx=15, pady=4)
+            tk.Label(f, text=lbl, font=fa(8, "bold"), bg=p["bg"], fg=p["text"],
+                     width=42, anchor="e").pack(side="right")
+            v = tk.StringVar()
+            tk.Entry(f, textvariable=v, font=fa(9), width=26).pack(side="right", padx=6)
+            vars_map[key] = v
+
+        if kind == "dependent":
+            insured_var = tk.BooleanVar(value=False)
+            f = tk.Frame(d, bg=p["bg"])
+            f.pack(fill="x", padx=15, pady=4)
+            tk.Label(f, text="دارای بیمه:", font=fa(9, "bold"), bg=p["bg"], fg=p["text"], width=42, anchor="e").pack(side="right")
+            tk.Checkbutton(f, variable=insured_var, bg=p["bg"]).pack(side="right", padx=6)
+        else:
+            insured_var = None
+
+        def _save():
+            try:
+                data = {k: v.get().strip() for k, v in vars_map.items()}
+                data["employee_id"] = employee_id
+                if kind == "contract":
+                    if not data.get("contract_type"):
+                        data["contract_type"] = "permanent"
+                    for k in ("start_date", "end_date"):
+                        if not data.get(k):
+                            data.pop(k, None)
+                    pr.save_employee_contract(data, user=self.current_user)
+                elif kind == "decree":
+                    data["record_history"] = True
+                    for k in ("issue_date", "effective_date"):
+                        if not data.get(k):
+                            data.pop(k, None)
+                    pr.save_employee_decree(data, user=self.current_user)
+                elif kind == "dependent":
+                    data["is_insured"] = bool(insured_var and insured_var.get())
+                    for k in ("national_id", "birth_date"):
+                        if not data.get(k):
+                            data.pop(k, None)
+                    pr.save_employee_dependent(data, user=self.current_user)
+                elif kind == "history":
+                    for k in ("event_date", "from_value", "to_value", "description"):
+                        if not data.get(k):
+                            data.pop(k, None)
+                    pr.add_employee_history(data, user=self.current_user)
+                d.destroy()
+                messagebox.showinfo("موفقیت", "ثبت شد.")
+            except Exception as exc:
+                messagebox.showerror("خطا", str(exc), parent=d)
+
+        pill_button(d, "ذخیره", command=_save).pack(pady=14)
+
+    def _personnel_file_selected(self):
+        sel = self.emp_tree.selection()
+        if not sel:
+            messagebox.showwarning("هشدار", "یک پرسنل را از جدول انتخاب کنید.")
+            return
+        try:
+            self._show_personnel_file_dialog(int(sel[0]))
+        except Exception as exc:
+            messagebox.showerror("خطا", str(exc))
+
+    # ====================================================
+    # مزایا، معافیت مالیاتی و تسویه‌حساب (در پرونده پرسنلی)
+    # ====================================================
+    def _personnel_add_extended(self, employee_id, kind):
+        """فرم‌های افزودن مزایا/معافیت/تسویه — الحاقی به پرونده پرسنلی."""
+        specs = {
+            "benefit": [
+                ("kind", "نوع (eidi/seniority/child_allowance):"),
+                ("year", "سال (شمسی):"),
+                ("months_worked", "ماه کارکرد (فقط عیدی، اختیاری):"),
+            ],
+            "tax_exemption": [
+                ("exemption_type", "نوع (insurance/family/disability/charity/regional/other):"),
+                ("title", "عنوان:"),
+                ("amount", "مبلغ ماهانه:"),
+                ("period_start", "شروع (YYYY-MM-DD):"),
+                ("period_end", "پایان:"),
+            ],
+            "settlement": [
+                ("settlement_date", "تاریخ تسویه (YYYY-MM-DD):"),
+                ("status", "وضعیت (draft/paid):"),
+                ("notes", "یادداشت:"),
+            ],
+        }
+        titles = {
+            "benefit": "محاسبه مزیت",
+            "tax_exemption": "معافیت مالیاتی",
+            "settlement": "تسویه‌حساب",
+        }
+        d = tk.Toplevel(self)
+        d.title(titles[kind])
+        d.geometry("460x360")
+        d.grab_set()
+        p = self.palette
+        d.config(bg=p["bg"])
+        vars_map = {}
+        defaults = {
+            "benefit": {"kind": "eidi", "year": "1403"},
+            "tax_exemption": {"exemption_type": "other", "status": "active"},
+            "settlement": {"status": "draft"},
+        }
+        for key, lbl in specs[kind]:
+            f = tk.Frame(d, bg=p["bg"])
+            f.pack(fill="x", padx=15, pady=4)
+            tk.Label(f, text=lbl, font=fa(8, "bold"), bg=p["bg"], fg=p["text"],
+                     width=46, anchor="e").pack(side="right")
+            v = tk.StringVar(value=defaults.get(kind, {}).get(key, ""))
+            tk.Entry(f, textvariable=v, font=fa(9), width=26).pack(side="right", padx=6)
+            vars_map[key] = v
+
+        def _save():
+            try:
+                data = {k: v.get().strip() for k, v in vars_map.items()}
+                data["employee_id"] = employee_id
+                if kind == "benefit":
+                    mw = data.pop("months_worked", "")
+                    result = pr.run_benefit_calculation(
+                        data.pop("kind"), employee_id,
+                        int(data.pop("year") or 1403),
+                        months_worked=float(mw) if mw else None,
+                        user=self.current_user,
+                    )
+                    messagebox.showinfo(
+                        "نتیجه محاسبه",
+                        f"مبلغ: {result['amount']:,.0f}\nضریب: {result.get('factor')}",
+                    )
+                elif kind == "tax_exemption":
+                    amount = float(data.pop("amount") or 0)
+                    for k in ("period_start", "period_end"):
+                        if not data.get(k):
+                            data.pop(k, None)
+                    data["amount"] = amount
+                    data.setdefault("status", "active")
+                    pr.save_tax_exemption(data, user=self.current_user)
+                    messagebox.showinfo("موفقیت", "معافیت مالیاتی ثبت شد.")
+                elif kind == "settlement":
+                    calc = pr.calculate_settlement(
+                        employee_id,
+                        settlement_date=data.get("settlement_date") or None,
+                        user=self.current_user,
+                    )
+                    pr.save_settlement(
+                        {
+                            "employee_id": employee_id,
+                            "settlement_date": data.get("settlement_date") or None,
+                            "total_amount": calc["total_amount"],
+                            "breakdown": calc["breakdown"],
+                            "status": data.get("status") or "draft",
+                            "notes": data.get("notes") or "",
+                        },
+                        user=self.current_user,
+                    )
+                    messagebox.showinfo(
+                        "تسویه‌حساب",
+                        f"مبلغ کل: {calc['total_amount']:,.0f}\n"
+                        + "\n".join(
+                            f"- {b['label']}: {b['amount']:,.0f}" for b in calc["breakdown"]
+                        ),
+                    )
+                d.destroy()
+            except Exception as exc:
+                messagebox.showerror("خطا", str(exc), parent=d)
+
+        pill_button(d, "ذخیره", command=_save).pack(pady=14)
+
+    # ====================================================
+    # خروجی‌های بانکی/بیمه/مالیات
+    # ====================================================
+    def _show_exports_dialog(self):
+        d = tk.Toplevel(self)
+        d.title("خروجی‌های مالی")
+        d.geometry("420x340")
+        d.grab_set()
+        p = self.palette
+        d.config(bg=p["bg"])
+        tk.Label(d, text="خروجی‌های بانکی، بیمه و مالیات", font=fa(14, "bold"),
+                 bg=p["bg"], fg=p["text"]).pack(pady=10)
+
+        f = tk.Frame(d, bg=p["bg"])
+        f.pack(fill="x", padx=15, pady=6)
+        tk.Label(f, text="سال (شمسی):", font=fa(9, "bold"), bg=p["bg"], fg=p["text"],
+                 width=14, anchor="e").pack(side="right")
+        v_year = tk.StringVar(value="1403")
+        tk.Entry(f, textvariable=v_year, font=fa(9), width=10).pack(side="right", padx=6)
+        tk.Label(f, text="ماه:", font=fa(9, "bold"), bg=p["bg"], fg=p["text"],
+                 width=8, anchor="e").pack(side="right")
+        v_month = tk.StringVar()
+        tk.Entry(f, textvariable=v_month, font=fa(9), width=8).pack(side="right", padx=6)
+
+        def _run(kind):
+            try:
+                year = int(v_year.get().strip())
+                month = int(v_month.get().strip()) if v_month.get().strip() else None
+            except ValueError:
+                messagebox.showerror("خطا", "سال و ماه باید عدد باشند.", parent=d)
+                return
+            try:
+                if kind == "bank":
+                    if not month:
+                        raise ValueError("برای فایل بانکی ماه الزامی است.")
+                    res = pr.export_bank_file(year, month, user=self.current_user)
+                    messagebox.showinfo("موفقیت", f"فایل بانکی ذخیره شد:\n{res['path']}")
+                elif kind == "insurance":
+                    if not month:
+                        raise ValueError("برای گزارش بیمه ماه الزامی است.")
+                    rep = pr.insurance_report(year, month, user=self.current_user)
+                    messagebox.showinfo(
+                        "گزارش بیمه",
+                        f"جمع بیمه: {rep['total_insurance']:,.0f}\n"
+                        f"کارمند: {rep['total_employee_insurance']:,.0f} | "
+                        f"کارفرما: {rep['total_employer_insurance']:,.0f}",
+                    )
+                elif kind == "tax":
+                    rep = pr.tax_report(year, month=month, user=self.current_user)
+                    messagebox.showinfo(
+                        "گزارش مالیات",
+                        f"جمع مالیات: {rep['total_tax']:,.0f}\n"
+                        f"تعداد رکورد: {len(rep['rows'])}",
+                    )
+                elif kind == "tax_csv":
+                    res = pr.export_tax_report_csv(year, month=month, user=self.current_user)
+                    messagebox.showinfo("موفقیت", f"فایل مالیات ذخیره شد:\n{res['path']}")
+            except Exception as exc:
+                messagebox.showerror("خطا", str(exc), parent=d)
+
+        row = tk.Frame(d, bg=p["bg"])
+        row.pack(fill="x", padx=15, pady=10)
+        pill_button(row, "🏦 فایل بانکی", command=lambda: _run("bank")).pack(side="left", padx=4)
+        pill_button(row, "🛡️ گزارش بیمه", command=lambda: _run("insurance")).pack(side="left", padx=4)
+        pill_button(row, "📊 گزارش مالیات", command=lambda: _run("tax")).pack(side="left", padx=4)
+        pill_button(row, "📄 خروجی مالیات", command=lambda: _run("tax_csv")).pack(side="left", padx=4)

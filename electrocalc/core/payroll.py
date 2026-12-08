@@ -4,6 +4,7 @@ import ast
 import json
 import math
 import os
+import sqlite3
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -1242,6 +1243,15 @@ def _attendance_totals(employee_id, year, month):
         "early_leave_minutes",
     )
     totals = {key: sum(float(row.get(key) or 0) for row in rows) for key in keys}
+    # مرخصی با حقوق در کارکرد روزانه حساب می‌شود؛ مرخصی بدون حقوق نه.
+    totals["paid_leave_hours"] = sum(
+        float(row.get("leave_hours") or 0) for row in rows
+        if str(row.get("leave_type") or "paid") in ("", "paid", "leave")
+    )
+    totals["unpaid_leave_hours"] = sum(
+        float(row.get("leave_hours") or 0) for row in rows
+        if str(row.get("leave_type") or "") == "unpaid"
+    )
     totals["records"] = len(rows)
     totals["start_date"], totals["end_date"] = start, end
     return totals
@@ -1249,6 +1259,7 @@ def _attendance_totals(employee_id, year, month):
 
 def apply_employee_rules(employee, values, config, year, month, on_date=None, user=None):
     """اعمال قواعد فعال و معتبر بر مقادیر حقوق بدون درج نرخ ثابت."""
+    _authorize(user, "payroll.view")
     on_date = on_date or date.today().isoformat()
     variables = {
         "base_salary": float(employee.get("base_salary") or 0),
@@ -1267,6 +1278,8 @@ def apply_employee_rules(employee, values, config, year, month, on_date=None, us
         "worked_hours": float(values.get("worked_hours") or 0),
         "absence_hours": float(values.get("absence_hours") or 0),
         "leave_hours": float(values.get("leave_hours") or 0),
+        "paid_leave_hours": float(values.get("paid_leave_hours") or 0),
+        "unpaid_leave_hours": float(values.get("unpaid_leave_hours") or 0),
     }
     if config:
         variables.update({
@@ -1448,6 +1461,12 @@ def calculate_payroll_slip_values(
         "worked_hours": worked_hours,
         "absence_hours": absence_hours,
         "leave_hours": leave_hours,
+        "paid_leave_hours": _number(
+            (attendance or {}).get("paid_leave_hours"), "ساعات مرخصی با حقوق", 0.0, 0.0
+        ),
+        "unpaid_leave_hours": _number(
+            (attendance or {}).get("unpaid_leave_hours"), "ساعات مرخصی بدون حقوق", 0.0, 0.0
+        ),
         "work_hours_monthly": work_hours_monthly,
         "overtime_rate": overtime_rate,
         "allowances": allowance_total,
@@ -1527,6 +1546,15 @@ def calculate_payroll_slip_values(
     employer_insurance = round(insurance_base * empr_ins_rate, 2)
 
     taxable_income = max(0.0, gross_salary - employee_insurance - rule_deductions)
+    # کسر معافیت‌های مالیاتی فعال پرسنل (در صورت وجود) از درآمد مشمول
+    try:
+        slip_date = attendance_date if 'attendance_date' in dir() else None
+        exemptions_total = employee_tax_exemption_total(
+            employee["id"], as_of=slip_date or date.today().isoformat()
+        )
+        taxable_income = max(0.0, taxable_income - exemptions_total)
+    except Exception:
+        pass
     tax_brackets = config.get("tax_brackets", DEFAULT_TAX_BRACKETS_IR1403)
     exemption = _number(
         config.get("tax_exemption_monthly", 0),
@@ -1558,6 +1586,12 @@ def calculate_payroll_slip_values(
         "worked_hours": worked_hours,
         "absence_hours": absence_hours,
         "leave_hours": leave_hours,
+        "paid_leave_hours": _number(
+            (attendance or {}).get("paid_leave_hours"), "ساعات مرخصی با حقوق", 0.0, 0.0
+        ),
+        "unpaid_leave_hours": _number(
+            (attendance or {}).get("unpaid_leave_hours"), "ساعات مرخصی بدون حقوق", 0.0, 0.0
+        ),
         "overtime_hours": overtime_hours,
         "overtime_amount": overtime_amount,
         "night_hours": night_hours,
@@ -1598,6 +1632,7 @@ def create_payroll_run(
     end_date=None,
     notes=None,
     created_by="system",
+    project_id=None,
     user=None,
 ):
     """ایجاد دوره جدید محاسبات حقوق و دستمزد."""
@@ -1614,6 +1649,8 @@ def create_payroll_run(
         raise ValueError("سال دوره خارج از بازه معتبر است.")
     if not 1 <= month <= 12:
         raise ValueError("ماه دوره باید بین ۱ تا ۱۲ باشد.")
+    if project_id:
+        project_id = int(project_id)
 
     conn = get_connection()
     try:
@@ -1626,16 +1663,21 @@ def create_payroll_run(
             raise ValueError(
                 f"برای سال {year} و ماه {month} قبلاً یک دوره حقوق ثبت شده است."
             )
+        if project_id:
+            if not cur.execute(
+                "SELECT 1 FROM projects WHERE id = ?", (project_id,)
+            ).fetchone():
+                raise ValueError(f"پروژه با شناسه {project_id} یافت نشد.")
 
         now_str = _now()
         cur.execute(
             """
             INSERT INTO payroll_runs (
                 period_name, year, month, start_date, end_date,
-                status, notes, created_by, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)
+                project_id, status, notes, created_by, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)
             """,
-            (period_name, year, month, start_date, end_date, notes, created_by, now_str, now_str),
+            (period_name, year, month, start_date, end_date, project_id, notes, created_by, now_str, now_str),
         )
         conn.commit()
         run_id = cur.lastrowid
@@ -1682,7 +1724,12 @@ def save_slip_in_run(payroll_run_id, employee_id, slip_data, user=None):
         period_on_date = None
         period_end = None
     attendance = _attendance_totals(employee_id, run.get("year"), run.get("month")) if period_on_date else None
-    worked_hours_total = float((attendance or {}).get("worked_hours") or 0)
+    # مرخصی با حقوقِ تأییدشده جزو کارکرد روزانه است؛ مرخصی بدون حقوق و
+    # غیبت در worked_hours نیستند و حقوق را متناسب کم می‌کنند.
+    worked_hours_total = (
+        float((attendance or {}).get("worked_hours") or 0)
+        + float((attendance or {}).get("paid_leave_hours") or 0)
+    )
     default_worked_days = min(31.0, max(0.0, round(worked_hours_total / 8.0, 2))) if worked_hours_total > 0 else 30.0
 
     # کسر خودکار اقساط وام/مساعده: اگر کاربر loan_deduction را دستی وارد
@@ -1757,6 +1804,8 @@ def save_slip_in_run(payroll_run_id, employee_id, slip_data, user=None):
                         "worked_hours": calculated.get("worked_hours"),
                         "absence_hours": calculated.get("absence_hours"),
                         "leave_hours": calculated.get("leave_hours"),
+                        "paid_leave_hours": calculated.get("paid_leave_hours"),
+                        "unpaid_leave_hours": calculated.get("unpaid_leave_hours"),
                         "rule_allowances": calculated.get("rule_allowances"),
                         "rule_deductions": calculated.get("rule_deductions"),
                         "salary_effective_date": calculated.get("salary_effective_date"),
@@ -1792,6 +1841,8 @@ def save_slip_in_run(payroll_run_id, employee_id, slip_data, user=None):
                         "worked_hours": calculated.get("worked_hours"),
                         "absence_hours": calculated.get("absence_hours"),
                         "leave_hours": calculated.get("leave_hours"),
+                        "paid_leave_hours": calculated.get("paid_leave_hours"),
+                        "unpaid_leave_hours": calculated.get("unpaid_leave_hours"),
                         "rule_allowances": calculated.get("rule_allowances"),
                         "rule_deductions": calculated.get("rule_deductions"),
                         "salary_effective_date": calculated.get("salary_effective_date"),
@@ -2030,6 +2081,7 @@ def _slip_with_details(row):
         slip.setdefault("loan_installments", details.get("loan_installments") or [])
         for key in (
             "worked_hours", "absence_hours", "leave_hours",
+            "paid_leave_hours", "unpaid_leave_hours",
             "rule_allowances", "rule_deductions", "salary_effective_date",
         ):
             if key in details:
@@ -3293,3 +3345,2803 @@ def _settle_loan_allocations(cur, payroll_run_id, slip_rows, payment_date, payme
             touched_loans.add(inst["loan_id"])
     for loan_id in touched_loans:
         _refresh_loan_status(cur, loan_id)
+
+
+# ========================================================
+# ۹) مرخصی، غیبت و مأموریت پرسنل
+# ========================================================
+LEAVE_HOURS_PER_DAY = 8.0
+
+# نوع مرخصی ← رفتار سیستم. «balance» یعنی از مانده استحقاقی کم شود،
+# «attendance_field» ستونی از attendance_records که ساعت‌ها در آن جمع می‌شود
+# و «attendance_leave_type» مقدار leave_type رکورد حضور است.
+LEAVE_TYPES = {
+    "annual": {
+        "label": "مرخصی استحقاقی",
+        "paid": True,
+        "balance": True,
+        "attendance_field": "leave_hours",
+        "attendance_leave_type": "paid",
+    },
+    "sick": {
+        "label": "مرخصی استعلاجی",
+        "paid": True,
+        "balance": True,
+        "attendance_field": "leave_hours",
+        "attendance_leave_type": "paid",
+    },
+    "excuse": {
+        "label": "مأذونیت / مرخصی ساعتی",
+        "paid": True,
+        "balance": True,
+        "attendance_field": "leave_hours",
+        "attendance_leave_type": "paid",
+    },
+    "unpaid": {
+        "label": "مرخصی بدون حقوق",
+        "paid": False,
+        "balance": True,
+        "attendance_field": "leave_hours",
+        "attendance_leave_type": "unpaid",
+    },
+    "mission": {
+        "label": "مأموریت",
+        "paid": True,
+        "balance": False,
+        "attendance_field": "mission_hours",
+        "attendance_leave_type": "",
+    },
+    "absence": {
+        "label": "غیبت",
+        "paid": False,
+        "balance": False,
+        "attendance_field": "absence_hours",
+        "attendance_leave_type": "absence",
+    },
+}
+
+_LEAVE_REQUEST_STATUSES = {"pending", "approved", "rejected", "cancelled"}
+
+
+def leave_type_catalog(user=None):
+    """فهرست انواع مرخصی پشتیبانی‌شده برای UI و اعتبارسنجی."""
+    _authorize(user, "payroll.view")
+    return {
+        key: dict(spec, key=key)
+        for key, spec in LEAVE_TYPES.items()
+    }
+
+
+def _leave_balance_year(on_date=None):
+    """سال مبنای مانده مرخصی؛ در صورت وجود jdatetime سال شمسی."""
+    day = date.today()
+    if on_date:
+        try:
+            day = date.fromisoformat(str(on_date)[:10])
+        except ValueError:
+            pass
+    if jdatetime is not None:
+        try:
+            return jdatetime.date.fromgregorian(date=day).year
+        except Exception:
+            pass
+    return day.year
+
+
+def _leave_dates(start_value, end_value):
+    start_d = _rule_date(start_value, "تاریخ شروع مرخصی")
+    end_d = _rule_date(end_value, "تاریخ پایان مرخصی")
+    if not start_d or not end_d:
+        raise ValueError("تاریخ شروع و پایان مرخصی الزامی است.")
+    start = date.fromisoformat(start_d)
+    end = date.fromisoformat(end_d)
+    if end < start:
+        raise ValueError("تاریخ پایان نمی‌تواند قبل از تاریخ شروع باشد.")
+    if (end - start).days > 370:
+        raise ValueError("بازه زمانی مرخصی بیش از حد طولانی است.")
+    return start, end
+
+
+def _leave_days_hours(data, start, end, leave_type):
+    """محاسبه روز/ساعت مصرفی؛ مرخصی ساعتی فقط یک روز را پوشش می‌دهد."""
+    is_hourly = bool(data.get("is_hourly"))
+    if is_hourly or start == end:
+        hours = _number(data.get("hours"), "ساعات مرخصی", 0.0, 0.0)
+        if hours <= 0:
+            raise ValueError("برای مرخصی ساعتی باید ساعت مثبت وارد شود.")
+        if hours > 24:
+            raise ValueError("ساعات مرخصی نمی‌تواند بیشتر از ۲۴ باشد.")
+        if start != end:
+            raise ValueError("مرخصی ساعتی باید در یک روز ثبت شود.")
+        return round(hours / LEAVE_HOURS_PER_DAY, 4), hours, True
+    total_days = (end - start).days + 1
+    days = _number(data.get("days"), "روزهای مرخصی", float(total_days), 0.0)
+    if days <= 0 or days > total_days + 0.001:
+        raise ValueError(
+            f"روزهای مرخصی باید بین ۱ و {total_days} (بازه انتخابی) باشد."
+        )
+    hours = _number(
+        data.get("hours"), "ساعات مرخصی", days * LEAVE_HOURS_PER_DAY, 0.0
+    )
+    if hours <= 0:
+        raise ValueError("ساعات مرخصی باید مثبت باشد.")
+    return round(days, 4), hours, False
+
+
+def _leave_overlap(cur, employee_id, start, end, exclude_id=None):
+    """بررسی تداخل با درخواست‌های در انتظار/تأییدشده همان پرسنل."""
+    query = (
+        "SELECT id FROM leave_requests "
+        "WHERE employee_id = ? AND status IN ('pending', 'approved') "
+        "AND start_date <= ? AND end_date >= ?"
+    )
+    params = [employee_id, end.isoformat(), start.isoformat()]
+    if exclude_id:
+        query += " AND id != ?"
+        params.append(exclude_id)
+    row = cur.execute(query, params).fetchone()
+    if row:
+        row_id = row["id"] if isinstance(row, sqlite3.Row) else row[0]
+        raise ValueError(
+            f"این بازه با درخواست مرخصی دیگری (شناسه {row_id}) تداخل دارد."
+        )
+
+
+def _serialize_leave(row):
+    data = dict(row)
+    spec = LEAVE_TYPES.get(data.get("leave_type"), {})
+    data["leave_type_label"] = spec.get("label", data.get("leave_type"))
+    data["is_paid"] = bool(spec.get("paid"))
+    data["status_label"] = {
+        "pending": "در انتظار", "approved": "تأییدشده",
+        "rejected": "ردشده", "cancelled": "لغوشده",
+    }.get(data.get("status"), data.get("status"))
+    return data
+
+
+def get_leave_request(request_id, user=None):
+    _authorize(user, "payroll.view")
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT * FROM leave_requests WHERE id = ?", (request_id,)
+        ).fetchone()
+        return _serialize_leave(row) if row else None
+    finally:
+        conn.close()
+
+
+def list_leave_requests(
+    employee_id=None, status=None, start_date=None, end_date=None,
+    leave_type=None, user=None,
+):
+    _authorize(user, "payroll.view")
+    query = "SELECT * FROM leave_requests WHERE 1=1"
+    params = []
+    if employee_id:
+        query += " AND employee_id = ?"
+        params.append(employee_id)
+    if status:
+        status = str(status).strip()
+        if status not in _LEAVE_REQUEST_STATUSES:
+            raise ValueError("وضعیت درخواست مرخصی نامعتبر است.")
+        query += " AND status = ?"
+        params.append(status)
+    if leave_type:
+        if leave_type not in LEAVE_TYPES:
+            raise ValueError("نوع مرخصی نامعتبر است.")
+        query += " AND leave_type = ?"
+        params.append(leave_type)
+    if start_date:
+        query += " AND end_date >= ?"
+        params.append(_rule_date(start_date, "تاریخ شروع"))
+    if end_date:
+        query += " AND start_date <= ?"
+        params.append(_rule_date(end_date, "تاریخ پایان"))
+    query += " ORDER BY start_date DESC, id DESC"
+    conn = get_connection()
+    try:
+        return [
+            _serialize_leave(row)
+            for row in conn.execute(query, params).fetchall()
+        ]
+    finally:
+        conn.close()
+
+
+def create_leave_request(data, user=None):
+    """ثبت درخواست مرخصی/غیبت/مأموریت در وضعیت «در انتظار»."""
+    _authorize(user, "payroll.leave.manage")
+    data = dict(data or {})
+    employee_id = data.get("employee_id")
+    if not employee_id:
+        raise ValueError("شناسه پرسنل برای درخواست مرخصی الزامی است.")
+    leave_type = str(data.get("leave_type") or "").strip()
+    if leave_type not in LEAVE_TYPES:
+        raise ValueError("نوع مرخصی نامعتبر است.")
+    start, end = _leave_dates(data.get("start_date"), data.get("end_date"))
+    days, hours, is_hourly = _leave_days_hours(data, start, end, leave_type)
+    title = str(data.get("title") or "").strip() or None
+    reason = str(data.get("reason") or "").strip() or None
+
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        _employee_exists(cur, employee_id)
+        _leave_overlap(cur, employee_id, start, end)
+        now_str = _now()
+        cur.execute(
+            """
+            INSERT INTO leave_requests (
+                employee_id, leave_type, title, start_date, end_date,
+                hours, days, is_hourly, status, reason, created_by,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)
+            """,
+            (
+                employee_id, leave_type, title, start.isoformat(),
+                end.isoformat(), hours, days, 1 if is_hourly else 0,
+                reason, _actor_username(user) or None, now_str, now_str,
+            ),
+        )
+        request_id = cur.lastrowid
+        conn.commit()
+        try:
+            log_action(
+                username=_actor_username(user),
+                action="leave_request_create",
+                object_type="leave_request",
+                object_id=request_id,
+                description=(
+                    f"درخواست {LEAVE_TYPES[leave_type]['label']} برای "
+                    f"پرسنل #{employee_id} ثبت شد."
+                ),
+            )
+        except Exception:
+            pass
+        return get_leave_request(request_id)
+    finally:
+        conn.close()
+
+
+def update_leave_request(request_id, data, user=None):
+    """ویرایش درخواست فقط تا وقتی در وضعیت «در انتظار» است."""
+    _authorize(user, "payroll.leave.manage")
+    data = dict(data or {})
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        row = cur.execute(
+            "SELECT * FROM leave_requests WHERE id = ?", (request_id,)
+        ).fetchone()
+        if not row:
+            raise ValueError(f"درخواست مرخصی با شناسه {request_id} یافت نشد.")
+        if row["status"] != "pending":
+            raise PermissionError(
+                "فقط درخواست‌های در انتظار قابل ویرایش هستند."
+            )
+        leave_type = str(data.get("leave_type") or row["leave_type"]).strip()
+        if leave_type not in LEAVE_TYPES:
+            raise ValueError("نوع مرخصی نامعتبر است.")
+        start, end = _leave_dates(
+            data.get("start_date") or row["start_date"],
+            data.get("end_date") or row["end_date"],
+        )
+        merged = {
+            "is_hourly": data.get("is_hourly", bool(row["is_hourly"])),
+            "hours": data.get("hours", row["hours"]),
+            "days": data.get("days", row["days"]),
+        }
+        days, hours, is_hourly = _leave_days_hours(merged, start, end, leave_type)
+        employee_id = data.get("employee_id") or row["employee_id"]
+        _employee_exists(cur, employee_id)
+        _leave_overlap(cur, employee_id, start, end, exclude_id=request_id)
+        now_str = _now()
+        cur.execute(
+            """
+            UPDATE leave_requests SET
+                employee_id = ?, leave_type = ?, title = ?,
+                start_date = ?, end_date = ?, hours = ?, days = ?,
+                is_hourly = ?, reason = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                employee_id, leave_type,
+                str(data.get("title") or row["title"] or "").strip() or None,
+                start.isoformat(), end.isoformat(), hours, days,
+                1 if is_hourly else 0,
+                str(data.get("reason") or row["reason"] or "").strip() or None,
+                now_str, request_id,
+            ),
+        )
+        conn.commit()
+        return get_leave_request(request_id)
+    finally:
+        conn.close()
+
+
+def delete_leave_request(request_id, user=None):
+    """حذف فقط درخواست‌های در انتظار؛ سوابق تأییدشده حذف نمی‌شوند."""
+    _authorize(user, "payroll.leave.manage")
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        row = cur.execute(
+            "SELECT status FROM leave_requests WHERE id = ?", (request_id,)
+        ).fetchone()
+        if not row:
+            raise ValueError(f"درخواست مرخصی با شناسه {request_id} یافت نشد.")
+        if row["status"] != "pending":
+            raise PermissionError(
+                "فقط درخواست‌های در انتظار قابل حذف هستند؛ "
+                "برای لغو تأییدشده از «لغو درخواست» استفاده کنید."
+            )
+        cur.execute("DELETE FROM leave_requests WHERE id = ?", (request_id,))
+        conn.commit()
+        try:
+            log_action(
+                username=_actor_username(user),
+                action="leave_request_delete",
+                object_type="leave_request",
+                object_id=request_id,
+                description=f"درخواست مرخصی #{request_id} حذف شد.",
+            )
+        except Exception:
+            pass
+        return True
+    finally:
+        conn.close()
+
+
+def _leave_date_span(request):
+    start = date.fromisoformat(str(request["start_date"])[:10])
+    end = date.fromisoformat(str(request["end_date"])[:10])
+    count = (end - start).days + 1
+    hours = float(request["hours"] or 0)
+    per_day = hours / count if count > 0 and hours > 0 else 0.0
+    return [
+        (start + timedelta(days=offset)).isoformat()
+        for offset in range(count)
+    ], per_day
+
+
+def _apply_leave_to_attendance(cur, request):
+    """ثبت ساعت‌های مرخصی/مأموریت/غیبت روی رکوردهای حضور هر روز."""
+    spec = LEAVE_TYPES[request["leave_type"]]
+    field = spec["attendance_field"]
+    leave_type = spec["attendance_leave_type"]
+    dates, per_day = _leave_date_span(request)
+    if per_day <= 0:
+        return
+    marker = f"[leave:{request['id']}]"
+    now_str = _now()
+    for work_date in dates:
+        row = cur.execute(
+            "SELECT * FROM attendance_records WHERE employee_id = ? AND work_date = ?",
+            (request["employee_id"], work_date),
+        ).fetchone()
+        if row:
+            new_value = round(float(row[field] or 0) + per_day, 4)
+            notes = str(row["notes"] or "")
+            sets = f"{field} = ?, updated_at = ?"
+            params = [new_value, now_str]
+            if leave_type:
+                sets += ", leave_type = ?"
+                params.append(leave_type)
+            if not row["leave_request_id"]:
+                sets += ", leave_request_id = ?"
+                params.append(request["id"])
+            if marker not in notes:
+                notes = (notes + " | " + marker).strip(" |")
+                sets += ", notes = ?"
+                params.append(notes)
+            params.append(row["id"])
+            cur.execute(
+                f"UPDATE attendance_records SET {sets} WHERE id = ?", params
+            )
+        else:
+            values = {
+                "employee_id": request["employee_id"],
+                "work_date": work_date,
+                field: per_day,
+                "notes": marker,
+                "created_at": now_str,
+                "updated_at": now_str,
+            }
+            if leave_type:
+                values["leave_type"] = leave_type
+            values["leave_request_id"] = request["id"]
+            columns = ", ".join(values.keys())
+            placeholders = ", ".join("?" for _ in values)
+            cur.execute(
+                f"INSERT INTO attendance_records ({columns}) VALUES ({placeholders})",
+                tuple(values.values()),
+            )
+
+
+def _revert_leave_from_attendance(cur, request):
+    """کسر دقیق ساعت‌هایی که هنگام تأیید به حضور اضافه شده بود."""
+    spec = LEAVE_TYPES[request["leave_type"]]
+    field = spec["attendance_field"]
+    dates, per_day = _leave_date_span(request)
+    if per_day <= 0:
+        return
+    now_str = _now()
+    marker = f"[leave:{request['id']}]"
+    for work_date in dates:
+        row = cur.execute(
+            "SELECT * FROM attendance_records WHERE employee_id = ? AND work_date = ?",
+            (request["employee_id"], work_date),
+        ).fetchone()
+        if not row:
+            continue
+        new_value = max(0.0, round(float(row[field] or 0) - per_day, 4))
+        leave_request_id = (
+            None if row["leave_request_id"] == request["id"]
+            else row["leave_request_id"]
+        )
+        notes = str(row["notes"] or "")
+        if marker in notes:
+            notes = notes.replace(marker, "").strip(" |")
+        cur.execute(
+            f"""
+            UPDATE attendance_records SET
+                {field} = ?, leave_request_id = ?, notes = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (new_value, leave_request_id, notes or None, now_str, row["id"]),
+        )
+
+
+def _leave_balance_year_for(request):
+    return _leave_balance_year(request["start_date"])
+
+
+def _adjust_leave_balance(cur, request, sign):
+    """افزایش/کاهش مانده استفاده‌شده یک نوع مرخصی برای سال شروع."""
+    if not LEAVE_TYPES[request["leave_type"]]["balance"]:
+        return
+    year = _leave_balance_year_for(request)
+    cur.execute(
+        """
+        INSERT INTO leave_balances (
+            employee_id, leave_type, year, entitled_days, used_days,
+            created_at, updated_at
+        ) VALUES (?, ?, ?, 0, ?, ?, ?)
+        ON CONFLICT(employee_id, leave_type, year) DO UPDATE SET
+            used_days = MAX(0, leave_balances.used_days + excluded.used_days),
+            updated_at = excluded.updated_at
+        """,
+        (
+            request["employee_id"], request["leave_type"], year,
+            sign * float(request["days"] or 0), _now(), _now(),
+        ),
+    )
+
+
+def _leave_balance_state(cur, employee_id, leave_type, year):
+    row = cur.execute(
+        """
+        SELECT * FROM leave_balances
+        WHERE employee_id = ? AND leave_type = ? AND year = ?
+        """,
+        (employee_id, leave_type, year),
+    ).fetchone()
+    if row:
+        return dict(row)
+    return {
+        "employee_id": employee_id,
+        "leave_type": leave_type,
+        "year": year,
+        "entitled_days": 0.0,
+        "used_days": 0.0,
+    }
+
+
+def approve_leave_request(request_id, user=None):
+    """تأیید درخواست؛ ساعت‌ها به حضور و مانده استحقاقی اعمال می‌شود."""
+    _authorize(user, "payroll.leave.manage")
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        row = cur.execute(
+            "SELECT * FROM leave_requests WHERE id = ?", (request_id,)
+        ).fetchone()
+        if not row:
+            raise ValueError(f"درخواست مرخصی با شناسه {request_id} یافت نشد.")
+        request = dict(row)
+        if request["status"] != "pending":
+            raise ValueError("فقط درخواست‌های در انتظار قابل تأیید هستند.")
+
+        # اگر برای این نوع/سال مانده تعریف شده باشد، سقف آن رعایت می‌شود؛
+        # بدون مانده تعریف‌شده، استفاده ثبت ولی محدود نمی‌شود.
+        if LEAVE_TYPES[request["leave_type"]]["balance"]:
+            year = _leave_balance_year_for(request)
+            balance = _leave_balance_state(
+                cur, request["employee_id"], request["leave_type"], year
+            )
+            entitled = float(balance.get("entitled_days") or 0)
+            if entitled > 0:
+                remaining = entitled - float(balance.get("used_days") or 0)
+                if float(request["days"] or 0) > remaining + 0.001:
+                    raise PermissionError(
+                        "مانده {} برای این پرسنل کافی نیست "
+                        "(مانده: {} روز).".format(
+                            LEAVE_TYPES[request["leave_type"]]["label"],
+                            round(remaining, 2),
+                        )
+                    )
+
+        now_str = _now()
+        actor = _actor_username(user) or None
+        cur.execute(
+            """
+            UPDATE leave_requests SET
+                status = 'approved', approved_by = ?, approved_at = ?,
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (actor, now_str, now_str, request_id),
+        )
+        _apply_leave_to_attendance(cur, request)
+        cur.execute(
+            "UPDATE leave_requests SET applied_to_attendance = 1 WHERE id = ?",
+            (request_id,),
+        )
+        _adjust_leave_balance(cur, request, +1)
+        conn.commit()
+        try:
+            log_action(
+                username=actor or "system",
+                action="leave_request_approve",
+                object_type="leave_request",
+                object_id=request_id,
+                description=(
+                    f"درخواست {LEAVE_TYPES[request['leave_type']]['label']} "
+                    f"پرسنل #{request['employee_id']} تأیید شد."
+                ),
+            )
+        except Exception:
+            pass
+        return get_leave_request(request_id)
+    finally:
+        conn.close()
+
+
+def reject_leave_request(request_id, reason=None, user=None):
+    """رد درخواست در انتظار؛ بدون اثر روی حضور یا مانده."""
+    _authorize(user, "payroll.leave.manage")
+    reason = str(reason or "").strip() or None
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        row = cur.execute(
+            "SELECT * FROM leave_requests WHERE id = ?", (request_id,)
+        ).fetchone()
+        if not row:
+            raise ValueError(f"درخواست مرخصی با شناسه {request_id} یافت نشد.")
+        if row["status"] != "pending":
+            raise ValueError("فقط درخواست‌های در انتظار قابل رد هستند.")
+        now_str = _now()
+        cur.execute(
+            """
+            UPDATE leave_requests SET
+                status = 'rejected', rejection_reason = ?,
+                approved_by = ?, approved_at = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (reason, _actor_username(user) or None, now_str, now_str, request_id),
+        )
+        conn.commit()
+        try:
+            log_action(
+                username=_actor_username(user),
+                action="leave_request_reject",
+                object_type="leave_request",
+                object_id=request_id,
+                description=f"درخواست مرخصی #{request_id} رد شد.",
+            )
+        except Exception:
+            pass
+        return get_leave_request(request_id)
+    finally:
+        conn.close()
+
+
+def cancel_leave_request(request_id, user=None):
+    """لغو درخواست؛ در صورت تأیید بودن، اثر حضور و مانده برگردانده می‌شود."""
+    _authorize(user, "payroll.leave.manage")
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        row = cur.execute(
+            "SELECT * FROM leave_requests WHERE id = ?", (request_id,)
+        ).fetchone()
+        if not row:
+            raise ValueError(f"درخواست مرخصی با شناسه {request_id} یافت نشد.")
+        request = dict(row)
+        if request["status"] in ("rejected", "cancelled"):
+            raise ValueError("این درخواست قبلاً بسته شده است.")
+        now_str = _now()
+        if request["status"] == "approved":
+            _revert_leave_from_attendance(cur, request)
+            _adjust_leave_balance(cur, request, -1)
+        cur.execute(
+            """
+            UPDATE leave_requests SET
+                status = 'cancelled', updated_at = ?
+            WHERE id = ?
+            """,
+            (now_str, request_id),
+        )
+        conn.commit()
+        try:
+            log_action(
+                username=_actor_username(user),
+                action="leave_request_cancel",
+                object_type="leave_request",
+                object_id=request_id,
+                description=f"درخواست مرخصی #{request_id} لغو شد.",
+            )
+        except Exception:
+            pass
+        return get_leave_request(request_id)
+    finally:
+        conn.close()
+
+
+def set_leave_balance(data, user=None):
+    """تعریف/ویرایش سقف استحقاقی یک نوع مرخصی برای پرسنل در یک سال."""
+    _authorize(user, "payroll.leave.manage")
+    data = dict(data or {})
+    employee_id = data.get("employee_id")
+    if not employee_id:
+        raise ValueError("شناسه پرسنل الزامی است.")
+    leave_type = str(data.get("leave_type") or "").strip()
+    if leave_type not in LEAVE_TYPES:
+        raise ValueError("نوع مرخصی نامعتبر است.")
+    if not LEAVE_TYPES[leave_type]["balance"]:
+        raise ValueError("این نوع مرخصی مانده استحقاقی ندارد.")
+    entitled = _number(
+        data.get("entitled_days"), "روزهای استحقاقی", 0.0, 0.0
+    )
+    year_value = data.get("year")
+    if year_value in (None, ""):
+        year = _leave_balance_year()
+    else:
+        try:
+            year = int(year_value)
+        except (TypeError, ValueError):
+            raise ValueError("سال مانده مرخصی باید عدد صحیح باشد.")
+        if not 1300 <= year <= 1600:
+            raise ValueError("سال مانده مرخصی خارج از بازه معتبر است.")
+    notes = str(data.get("notes") or "").strip() or None
+
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        _employee_exists(cur, employee_id)
+        now_str = _now()
+        cur.execute(
+            """
+            INSERT INTO leave_balances (
+                employee_id, leave_type, year, entitled_days, used_days,
+                notes, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, 0, ?, ?, ?)
+            ON CONFLICT(employee_id, leave_type, year) DO UPDATE SET
+                entitled_days = excluded.entitled_days,
+                notes = excluded.notes,
+                updated_at = excluded.updated_at
+            """,
+            (employee_id, leave_type, year, entitled, notes, now_str, now_str),
+        )
+        conn.commit()
+        try:
+            log_action(
+                username=_actor_username(user),
+                action="leave_balance_set",
+                object_type="leave_balance",
+                object_id=f"{employee_id}:{leave_type}:{year}",
+                description=(
+                    f"مانده {LEAVE_TYPES[leave_type]['label']} پرسنل "
+                    f"#{employee_id} برای سال {year} = {entitled} روز."
+                ),
+            )
+        except Exception:
+            pass
+        return _leave_balance_state(cur, employee_id, leave_type, year)
+    finally:
+        conn.close()
+
+
+def list_leave_balances(employee_id=None, year=None, user=None):
+    _authorize(user, "payroll.view")
+    query = "SELECT * FROM leave_balances WHERE 1=1"
+    params = []
+    if employee_id:
+        query += " AND employee_id = ?"
+        params.append(employee_id)
+    if year:
+        query += " AND year = ?"
+        params.append(int(year))
+    query += " ORDER BY employee_id, leave_type"
+    conn = get_connection()
+    try:
+        rows = [dict(row) for row in conn.execute(query, params).fetchall()]
+    finally:
+        conn.close()
+    for row in rows:
+        spec = LEAVE_TYPES.get(row.get("leave_type"), {})
+        row["leave_type_label"] = spec.get("label", row.get("leave_type"))
+        row["remaining_days"] = round(
+            float(row.get("entitled_days") or 0)
+            - float(row.get("used_days") or 0),
+            2,
+        )
+    return rows
+
+
+def leave_balance_summary(employee_id=None, year=None, user=None):
+    """مانده همه انواع مرخصی برای یک پرسنل (برای نمایش در پرونده/فرم)."""
+    _authorize(user, "payroll.view")
+    year = int(year) if year else _leave_balance_year()
+    balances = {
+        row["leave_type"]: row
+        for row in list_leave_balances(
+            employee_id=employee_id, year=year, user=user
+        )
+    }
+    result = []
+    for key, spec in LEAVE_TYPES.items():
+        if not spec["balance"]:
+            continue
+        row = balances.get(key) or {
+            "employee_id": employee_id,
+            "leave_type": key,
+            "year": year,
+            "entitled_days": 0.0,
+            "used_days": 0.0,
+        }
+        result.append(dict(
+            row,
+            leave_type_label=spec["label"],
+            remaining_days=round(
+                float(row.get("entitled_days") or 0)
+                - float(row.get("used_days") or 0), 2
+            ),
+        ))
+    return result
+
+
+# ========================================================
+# ۱۰) کارگاه‌ها، ردیف‌های پیمان و تخصیص کارکنان
+# ========================================================
+_WORKSHOP_STATUSES = {"active", "inactive"}
+_CONTRACT_STATUSES = {"active", "completed", "cancelled"}
+
+
+def list_workshops(status=None, user=None):
+    _authorize(user, "payroll.view")
+    query = "SELECT * FROM workshops WHERE 1=1"
+    params = []
+    if status:
+        status = str(status).strip()
+        if status not in _WORKSHOP_STATUSES:
+            raise ValueError("وضعیت کارگاه نامعتبر است.")
+        query += " AND status = ?"
+        params.append(status)
+    query += " ORDER BY title"
+    conn = get_connection()
+    try:
+        return [dict(row) for row in conn.execute(query, params).fetchall()]
+    finally:
+        conn.close()
+
+
+def get_workshop(workshop_id, user=None):
+    _authorize(user, "payroll.view")
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT * FROM workshops WHERE id = ?", (workshop_id,)
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def save_workshop(data, user=None):
+    """ایجاد یا ویرایش کارگاه؛ بدون حذف اطلاعات موجود."""
+    _authorize(user, "payroll.workshops.manage")
+    data = dict(data or {})
+    title = str(data.get("title") or "").strip()
+    if not title:
+        raise ValueError("عنوان کارگاه الزامی است.")
+    status = str(data.get("status") or "active").strip()
+    if status not in _WORKSHOP_STATUSES:
+        raise ValueError("وضعیت کارگاه نامعتبر است.")
+    now_str = _now()
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        workshop_id = data.get("id")
+        fields = (
+            str(data.get("code") or "").strip() or None,
+            title,
+            str(data.get("location") or "").strip() or None,
+            str(data.get("manager_name") or "").strip() or None,
+            status,
+            str(data.get("notes") or "").strip() or None,
+        )
+        if workshop_id:
+            cur.execute(
+                """
+                UPDATE workshops SET code=?, title=?, location=?,
+                    manager_name=?, status=?, notes=?, updated_at=?
+                WHERE id=?
+                """,
+                (*fields, now_str, workshop_id),
+            )
+            if cur.rowcount == 0:
+                raise ValueError(f"کارگاه با شناسه {workshop_id} یافت نشد.")
+        else:
+            cur.execute(
+                """
+                INSERT INTO workshops (
+                    code, title, location, manager_name, status, notes,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (*fields, now_str, now_str),
+            )
+            workshop_id = cur.lastrowid
+        conn.commit()
+        try:
+            log_action(
+                username=_actor_username(user),
+                action="workshop_save",
+                object_type="workshop",
+                object_id=workshop_id,
+                description=f"کارگاه «{title}» ثبت شد.",
+            )
+        except Exception:
+            pass
+        return get_workshop(workshop_id)
+    finally:
+        conn.close()
+
+
+def delete_workshop(workshop_id, user=None):
+    """حذف کارگاه فقط وقتی ردیف پیمان یا تخصیص کارکنان نداشته باشد."""
+    _authorize(user, "payroll.workshops.manage")
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        if not cur.execute(
+            "SELECT 1 FROM workshops WHERE id = ?", (workshop_id,)
+        ).fetchone():
+            raise ValueError(f"کارگاه با شناسه {workshop_id} یافت نشد.")
+        contracts = cur.execute(
+            "SELECT COUNT(*) FROM contract_items WHERE workshop_id = ?",
+            (workshop_id,),
+        ).fetchone()[0]
+        assigns = cur.execute(
+            "SELECT COUNT(*) FROM employee_work_assignments WHERE workshop_id = ?",
+            (workshop_id,),
+        ).fetchone()[0]
+        if contracts or assigns:
+            raise PermissionError(
+                "کارگاه دارای ردیف پیمان یا تخصیص کارکنان است و حذف نمی‌شود؛ "
+                "وضعیت آن را غیرفعال کنید."
+            )
+        cur.execute("DELETE FROM workshops WHERE id = ?", (workshop_id,))
+        conn.commit()
+        try:
+            log_action(
+                username=_actor_username(user),
+                action="workshop_delete",
+                object_type="workshop",
+                object_id=workshop_id,
+                description=f"کارگاه #{workshop_id} حذف شد.",
+            )
+        except Exception:
+            pass
+        return True
+    finally:
+        conn.close()
+
+
+def list_contract_items(workshop_id=None, status=None, user=None):
+    _authorize(user, "payroll.view")
+    query = "SELECT * FROM contract_items WHERE 1=1"
+    params = []
+    if workshop_id:
+        query += " AND workshop_id = ?"
+        params.append(workshop_id)
+    if status:
+        status = str(status).strip()
+        if status not in _CONTRACT_STATUSES:
+            raise ValueError("وضعیت ردیف پیمان نامعتبر است.")
+        query += " AND status = ?"
+        params.append(status)
+    query += " ORDER BY id DESC"
+    conn = get_connection()
+    try:
+        rows = [dict(row) for row in conn.execute(query, params).fetchall()]
+    finally:
+        conn.close()
+    for row in rows:
+        row["total_amount"] = round(
+            float(row.get("quantity") or 0) * float(row.get("unit_price") or 0), 2
+        )
+        ws = get_workshop(row.get("workshop_id"), user=user) if row.get("workshop_id") else None
+        row["workshop_title"] = ws.get("title") if ws else None
+    return rows
+
+
+def save_contract_item(data, user=None):
+    """ایجاد/ویرایش ردیف پیمان متعلق به یک کارگاه."""
+    _authorize(user, "payroll.workshops.manage")
+    data = dict(data or {})
+    title = str(data.get("title") or "").strip()
+    if not title:
+        raise ValueError("عنوان ردیف پیمان الزامی است.")
+    workshop_id = data.get("workshop_id")
+    if not workshop_id:
+        raise ValueError("انتخاب کارگاه برای ردیف پیمان الزامی است.")
+    status = str(data.get("status") or "active").strip()
+    if status not in _CONTRACT_STATUSES:
+        raise ValueError("وضعیت ردیف پیمان نامعتبر است.")
+    start_date = _rule_date(data.get("start_date"), "تاریخ شروع پیمان") if data.get("start_date") else None
+    end_date = _rule_date(data.get("end_date"), "تاریخ پایان پیمان") if data.get("end_date") else None
+    if start_date and end_date and end_date < start_date:
+        raise ValueError("تاریخ پایان نمی‌تواند قبل از شروع باشد.")
+    quantity = _number(data.get("quantity"), "مقدار", 0.0, 0.0)
+    unit_price = _number(data.get("unit_price"), "فی", 0.0, 0.0)
+    now_str = _now()
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        if not cur.execute(
+            "SELECT 1 FROM workshops WHERE id = ?", (workshop_id,)
+        ).fetchone():
+            raise ValueError(f"کارگاه با شناسه {workshop_id} یافت نشد.")
+        item_id = data.get("id")
+        values = (
+            workshop_id,
+            str(data.get("contract_no") or "").strip() or None,
+            title,
+            str(data.get("description") or "").strip() or None,
+            str(data.get("unit") or "").strip() or None,
+            quantity,
+            unit_price,
+            status,
+            start_date,
+            end_date,
+            str(data.get("notes") or "").strip() or None,
+        )
+        if item_id:
+            cur.execute(
+                """
+                UPDATE contract_items SET workshop_id=?, contract_no=?, title=?,
+                    description=?, unit=?, quantity=?, unit_price=?, status=?,
+                    start_date=?, end_date=?, notes=?, updated_at=?
+                WHERE id=?
+                """,
+                (*values, now_str, item_id),
+            )
+            if cur.rowcount == 0:
+                raise ValueError(f"ردیف پیمان با شناسه {item_id} یافت نشد.")
+        else:
+            cur.execute(
+                """
+                INSERT INTO contract_items (
+                    workshop_id, contract_no, title, description, unit,
+                    quantity, unit_price, status, start_date, end_date,
+                    notes, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (*values, now_str, now_str),
+            )
+            item_id = cur.lastrowid
+        conn.commit()
+        try:
+            log_action(
+                username=_actor_username(user),
+                action="contract_item_save",
+                object_type="contract_item",
+                object_id=item_id,
+                description=f"ردیف پیمان «{title}» ثبت شد.",
+            )
+        except Exception:
+            pass
+        rows = list_contract_items()
+        return next((r for r in rows if r["id"] == item_id), None)
+    finally:
+        conn.close()
+
+
+def delete_contract_item(item_id, user=None):
+    _authorize(user, "payroll.workshops.manage")
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        if not cur.execute(
+            "SELECT 1 FROM contract_items WHERE id = ?", (item_id,)
+        ).fetchone():
+            raise ValueError(f"ردیف پیمان با شناسه {item_id} یافت نشد.")
+        used = cur.execute(
+            "SELECT COUNT(*) FROM employee_work_assignments WHERE contract_item_id = ?",
+            (item_id,),
+        ).fetchone()[0]
+        if used:
+            raise PermissionError(
+                "این ردیف پیمان تخصیص کارکنان دارد و حذف نمی‌شود؛ "
+                "وضعیت آن را باطل کنید."
+            )
+        cur.execute("DELETE FROM contract_items WHERE id = ?", (item_id,))
+        conn.commit()
+        return True
+    finally:
+        conn.close()
+
+
+def _assignment_range(start, end):
+    """بازه تخصیص؛ پایان خالی یعنی باز تا اطلاع ثانوی."""
+    s = _rule_date(start, "تاریخ شروع تخصیص")
+    e = _rule_date(end, "تاریخ پایان تخصیص") if end else "9999-12-31"
+    if e < s:
+        raise ValueError("تاریخ پایان نمی‌تواند قبل از شروع باشد.")
+    return s, e
+
+
+def assign_work(data, user=None):
+    """تخصیص پرسنل به کارگاه و/یا ردیف پیمان برای بازه مشخص."""
+    _authorize(user, "payroll.workshops.manage")
+    data = dict(data or {})
+    employee_id = data.get("employee_id")
+    if not employee_id:
+        raise ValueError("شناسه پرسنل الزامی است.")
+    workshop_id = data.get("workshop_id")
+    contract_item_id = data.get("contract_item_id")
+    if not workshop_id and not contract_item_id:
+        raise ValueError("کارگاه یا ردیف پیمان باید انتخاب شود.")
+    percent = _number(
+        data.get("allocation_percent"), "درصد تخصیص", 100.0, 0.0
+    )
+    if percent > 100:
+        raise ValueError("درصد تخصیص نمی‌تواند بیشتر از ۱۰۰ باشد.")
+    start, end = _assignment_range(data.get("start_date"), data.get("end_date"))
+
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        _employee_exists(cur, employee_id)
+        if workshop_id and not cur.execute(
+            "SELECT 1 FROM workshops WHERE id = ?", (workshop_id,)
+        ).fetchone():
+            raise ValueError(f"کارگاه با شناسه {workshop_id} یافت نشد.")
+        if contract_item_id:
+            item = cur.execute(
+                "SELECT * FROM contract_items WHERE id = ?", (contract_item_id,)
+            ).fetchone()
+            if not item:
+                raise ValueError(f"ردیف پیمان با شناسه {contract_item_id} یافت نشد.")
+            if workshop_id and item["workshop_id"] and item["workshop_id"] != workshop_id:
+                raise ValueError("ردیف پیمان متعلق به کارگاه دیگری است.")
+            workshop_id = workshop_id or item["workshop_id"]
+        # جلوگیری از تداخل تخصیص باز برای همان پرسنل.
+        overlap = cur.execute(
+            """
+            SELECT id FROM employee_work_assignments
+            WHERE employee_id = ?
+              AND COALESCE(end_date, '9999-12-31') >= ?
+              AND start_date <= ?
+            """,
+            (employee_id, start, end),
+        ).fetchone()
+        if overlap:
+            raise ValueError(
+                f"تخصیص فعالی (شناسه {overlap['id'] if hasattr(overlap, 'keys') else overlap[0]}) "
+                "با این بازه تداخل دارد؛ ابتدا آن را پایان‌دهید."
+            )
+        now_str = _now()
+        cur.execute(
+            """
+            INSERT INTO employee_work_assignments (
+                employee_id, workshop_id, contract_item_id, start_date,
+                end_date, allocation_percent, notes, created_by,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                employee_id, workshop_id, contract_item_id, start,
+                None if end == "9999-12-31" else end, percent,
+                str(data.get("notes") or "").strip() or None,
+                _actor_username(user) or None, now_str, now_str,
+            ),
+        )
+        assignment_id = cur.lastrowid
+        conn.commit()
+        try:
+            log_action(
+                username=_actor_username(user),
+                action="work_assignment_create",
+                object_type="work_assignment",
+                object_id=assignment_id,
+                description=f"تخصیص پرسنل #{employee_id} به کارگاه/پیمان ثبت شد.",
+            )
+        except Exception:
+            pass
+        return get_work_assignment(assignment_id)
+    finally:
+        conn.close()
+
+
+def _serialize_assignment(row):
+    data = dict(row)
+    ws = get_workshop(data.get("workshop_id")) if data.get("workshop_id") else None
+    data["workshop_title"] = ws.get("title") if ws else None
+    if data.get("contract_item_id"):
+        conn = get_connection()
+        try:
+            item = conn.execute(
+                "SELECT title FROM contract_items WHERE id = ?",
+                (data["contract_item_id"],),
+            ).fetchone()
+        finally:
+            conn.close()
+        data["contract_item_title"] = item["title"] if item else None
+    emp = get_employee(data.get("employee_id"))
+    data["employee_name"] = (
+        f"{emp.get('full_name')} ({emp.get('personnel_code')})" if emp else None
+    )
+    data["is_open"] = not data.get("end_date")
+    return data
+
+
+def get_work_assignment(assignment_id, user=None):
+    _authorize(user, "payroll.view")
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT * FROM employee_work_assignments WHERE id = ?",
+            (assignment_id,),
+        ).fetchone()
+        return _serialize_assignment(row) if row else None
+    finally:
+        conn.close()
+
+
+def list_work_assignments(
+    employee_id=None, workshop_id=None, contract_item_id=None,
+    active_on=None, user=None,
+):
+    _authorize(user, "payroll.view")
+    query = "SELECT * FROM employee_work_assignments WHERE 1=1"
+    params = []
+    if employee_id:
+        query += " AND employee_id = ?"
+        params.append(employee_id)
+    if workshop_id:
+        query += " AND workshop_id = ?"
+        params.append(workshop_id)
+    if contract_item_id:
+        query += " AND contract_item_id = ?"
+        params.append(contract_item_id)
+    if active_on:
+        day = _rule_date(active_on, "تاریخ مبنا")
+        query += " AND start_date <= ? AND COALESCE(end_date, '9999-12-31') >= ?"
+        params.extend([day, day])
+    query += " ORDER BY start_date DESC, id DESC"
+    conn = get_connection()
+    try:
+        return [
+            _serialize_assignment(row)
+            for row in conn.execute(query, params).fetchall()
+        ]
+    finally:
+        conn.close()
+
+
+def end_work_assignment(assignment_id, end_date=None, user=None):
+    """پایان‌دادن به تخصیص؛ تاریخ پایان پیش‌فرض امروز است."""
+    _authorize(user, "payroll.workshops.manage")
+    end = _rule_date(end_date, "تاریخ پایان") if end_date else date.today().isoformat()
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        row = cur.execute(
+            "SELECT * FROM employee_work_assignments WHERE id = ?",
+            (assignment_id,),
+        ).fetchone()
+        if not row:
+            raise ValueError(f"تخصیص با شناسه {assignment_id} یافت نشد.")
+        if end < str(row["start_date"])[:10]:
+            raise ValueError("تاریخ پایان نمی‌تواند قبل از شروع تخصیص باشد.")
+        cur.execute(
+            "UPDATE employee_work_assignments SET end_date = ?, updated_at = ? WHERE id = ?",
+            (end, _now(), assignment_id),
+        )
+        conn.commit()
+        return get_work_assignment(assignment_id)
+    finally:
+        conn.close()
+
+
+def workshop_payroll_report(
+    workshop_id=None, contract_item_id=None, year=None, month=None,
+    user=None,
+):
+    """گزارش هزینه حقوق به تفکیک کارگاه/ردیف پیمان برای یک دوره.
+
+    فیش‌های دوره با تخصیص‌های فعال در همان بازه-match می‌شوند و سهم
+    درصد تخصیص روی ناخالص/خالص اعمال می‌شود.
+    """
+    _authorize(user, "payroll.view")
+    if year is None or month is None:
+        raise ValueError("سال و ماه دوره برای گزارش لازم است.")
+    start, end = _attendance_period_range(year, month)
+
+    query = """
+        SELECT a.id AS assignment_id, a.employee_id, a.workshop_id,
+               a.contract_item_id, a.allocation_percent,
+               e.full_name, e.personnel_code,
+               s.id AS slip_id, s.gross_salary, s.net_salary,
+               s.total_deductions, s.personnel_code AS slip_code
+        FROM employee_work_assignments a
+        JOIN payroll_slips s ON s.employee_id = a.employee_id
+        JOIN payroll_runs r ON r.id = s.payroll_run_id
+        LEFT JOIN employees e ON e.id = a.employee_id
+        WHERE r.year = ? AND r.month = ?
+          AND a.start_date <= ?
+          AND COALESCE(a.end_date, '9999-12-31') >= ?
+    """
+    params = [int(year), int(month), end, start]
+    if workshop_id:
+        query += " AND a.workshop_id = ?"
+        params.append(workshop_id)
+    if contract_item_id:
+        query += " AND a.contract_item_id = ?"
+        params.append(contract_item_id)
+    query += " ORDER BY a.employee_id, s.id"
+
+    conn = get_connection()
+    try:
+        rows = [dict(r) for r in conn.execute(query, params).fetchall()]
+    finally:
+        conn.close()
+
+    total_gross = total_net = 0.0
+    per_item = {}
+    for row in rows:
+        pct = float(row.get("allocation_percent") or 100) / 100.0
+        gross = round(float(row.get("gross_salary") or 0) * pct, 2)
+        net = round(float(row.get("net_salary") or 0) * pct, 2)
+        row["allocated_gross"] = gross
+        row["allocated_net"] = net
+        total_gross += gross
+        total_net += net
+        key = (row.get("workshop_id"), row.get("contract_item_id"))
+        bucket = per_item.setdefault(key, {
+            "workshop_id": row.get("workshop_id"),
+            "contract_item_id": row.get("contract_item_id"),
+            "gross": 0.0, "net": 0.0, "slips": 0,
+        })
+        bucket["gross"] += gross
+        bucket["net"] += net
+        bucket["slips"] += 1
+    for bucket in per_item.values():
+        bucket["gross"] = round(bucket["gross"], 2)
+        bucket["net"] = round(bucket["net"], 2)
+
+    workshops = {w["id"]: w["title"] for w in list_workshops(user=user)}
+    items = {i["id"]: i["title"] for i in list_contract_items(user=user)}
+    breakdown = []
+    for bucket in per_item.values():
+        breakdown.append({
+            **bucket,
+            "workshop_title": workshops.get(bucket["workshop_id"]),
+            "contract_item_title": items.get(bucket["contract_item_id"]),
+        })
+
+    return {
+        "year": int(year),
+        "month": int(month),
+        "period_start": start,
+        "period_end": end,
+        "workshop_id": workshop_id,
+        "contract_item_id": contract_item_id,
+        "rows": rows,
+        "breakdown": breakdown,
+        "total_gross": round(total_gross, 2),
+        "total_net": round(total_net, 2),
+    }
+
+
+# ========================================================
+# ۱۱) پرونده پرسنلی: قرارداد، احکام، افراد تحت تکفل، سوابق
+# ========================================================
+_CONTRACT_TYPES = {"permanent", "temporary", "part_time", "project", "other"}
+_CONTRACT_STATUSES = {"active", "expired", "terminated", "cancelled"}
+_DECREE_TYPES = {
+    "appointment", "transfer", "promotion", "salary", "mission",
+    "discipline", "termination", "other",
+}
+_DECREE_STATUSES = {"active", "cancelled"}
+_EVENT_TYPES = {
+    "hire", "transfer", "promotion", "salary_change", "contract",
+    "leave", "termination", "other",
+}
+_DEPENDENT_RELATIONS = {
+    "spouse", "child", "father", "mother", "sibling", "other",
+}
+
+
+def _contract_label(value):
+    return {
+        "permanent": "دائم", "temporary": "موقت", "part_time": "پاره‌وقت",
+        "project": "پروژه‌ای", "other": "سایر",
+    }.get(value, value)
+
+
+def _decree_label(value):
+    return {
+        "appointment": "استخدام", "transfer": "انتقال", "promotion": "ترفیع",
+        "salary": "تغییر حقوق", "mission": "مأموریت", "discipline": "انضباطی",
+        "termination": "خاتمه", "other": "سایر",
+    }.get(value, value)
+
+
+def _event_label(value):
+    return {
+        "hire": "استخدام", "transfer": "انتقال", "promotion": "ترفیع",
+        "salary_change": "تغییر حقوق", "contract": "قرارداد",
+        "leave": "مرخصی", "termination": "خاتمه", "other": "سایر",
+    }.get(value, value)
+
+
+def _dependent_label(value):
+    return {
+        "spouse": "همسر", "child": "فرزند", "father": "پدر",
+        "mother": "مادر", "sibling": "برادر/خواهر", "other": "سایر",
+    }.get(value, value)
+
+
+# ---------- قراردادهای کاری ----------
+
+def list_employee_contracts(employee_id=None, status=None, user=None):
+    _authorize(user, "payroll.view")
+    query = "SELECT * FROM employee_contracts WHERE 1=1"
+    params = []
+    if employee_id:
+        query += " AND employee_id = ?"
+        params.append(employee_id)
+    if status:
+        status = str(status).strip()
+        if status not in _CONTRACT_STATUSES:
+            raise ValueError("وضعیت قرارداد نامعتبر است.")
+        query += " AND status = ?"
+        params.append(status)
+    query += " ORDER BY id DESC"
+    conn = get_connection()
+    try:
+        rows = [dict(r) for r in conn.execute(query, params).fetchall()]
+    finally:
+        conn.close()
+    for row in rows:
+        row["contract_type_label"] = _contract_label(row.get("contract_type"))
+        emp = get_employee(row.get("employee_id"))
+        row["employee_name"] = (
+            f"{emp.get('full_name')} ({emp.get('personnel_code')})" if emp else None
+        )
+        status_labels = {
+            "active": "فعال", "expired": "منقضی", "terminated": "فسخ",
+            "cancelled": "باطل",
+        }
+        row["status_label"] = status_labels.get(row.get("status"), row.get("status"))
+    return rows
+
+
+def save_employee_contract(data, user=None):
+    """ایجاد/ویرایش قرارداد کارمند؛ داده‌های قبلی حذف نمی‌شوند."""
+    _authorize(user, "payroll.employees.manage")
+    data = dict(data or {})
+    employee_id = data.get("employee_id")
+    if not employee_id:
+        raise ValueError("شناسه پرسنل الزامی است.")
+    contract_type = str(data.get("contract_type") or "permanent").strip()
+    if contract_type not in _CONTRACT_TYPES:
+        raise ValueError("نوع قرارداد نامعتبر است.")
+    status = str(data.get("status") or "active").strip()
+    if status not in _CONTRACT_STATUSES:
+        raise ValueError("وضعیت قرارداد نامعتبر است.")
+    start_date = (
+        _rule_date(data.get("start_date"), "تاریخ شروع قرارداد")
+        if data.get("start_date") else None
+    )
+    end_date = (
+        _rule_date(data.get("end_date"), "تاریخ پایان قرارداد")
+        if data.get("end_date") else None
+    )
+    if start_date and end_date and end_date < start_date:
+        raise ValueError("تاریخ پایان نمی‌تواند قبل از شروع باشد.")
+    now_str = _now()
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        _employee_exists(cur, employee_id)
+        values = (
+            employee_id,
+            str(data.get("contract_no") or "").strip() or None,
+            contract_type,
+            start_date,
+            end_date,
+            str(data.get("work_location") or "").strip() or None,
+            str(data.get("job_title") or "").strip() or None,
+            str(data.get("notes") or "").strip() or None,
+            status,
+        )
+        contract_id = data.get("id")
+        if contract_id:
+            cur.execute(
+                """
+                UPDATE employee_contracts SET employee_id=?, contract_no=?,
+                    contract_type=?, start_date=?, end_date=?, work_location=?,
+                    job_title=?, notes=?, status=?, updated_at=?
+                WHERE id=?
+                """,
+                (*values, now_str, contract_id),
+            )
+            if cur.rowcount == 0:
+                raise ValueError(f"قرارداد با شناسه {contract_id} یافت نشد.")
+        else:
+            cur.execute(
+                """
+                INSERT INTO employee_contracts (
+                    employee_id, contract_no, contract_type, start_date, end_date,
+                    work_location, job_title, notes, status, created_by,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (*values, _actor_username(user) or None, now_str, now_str),
+            )
+            contract_id = cur.lastrowid
+        conn.commit()
+        try:
+            log_action(
+                username=_actor_username(user),
+                action="employee_contract_save",
+                object_type="employee_contract",
+                object_id=contract_id,
+                description=f"قرارداد پرسنل #{employee_id} ثبت شد.",
+            )
+        except Exception:
+            pass
+        rows = list_employee_contracts()
+        return next((r for r in rows if r["id"] == contract_id), None)
+    finally:
+        conn.close()
+
+
+# ---------- احکام کارگزینی ----------
+
+def list_employee_decrees(employee_id=None, decree_type=None, status=None, user=None):
+    _authorize(user, "payroll.view")
+    query = "SELECT * FROM employee_decrees WHERE 1=1"
+    params = []
+    if employee_id:
+        query += " AND employee_id = ?"
+        params.append(employee_id)
+    if decree_type:
+        decree_type = str(decree_type).strip()
+        if decree_type not in _DECREE_TYPES:
+            raise ValueError("نوع حکم نامعتبر است.")
+        query += " AND decree_type = ?"
+        params.append(decree_type)
+    if status:
+        status = str(status).strip()
+        if status not in _DECREE_STATUSES:
+            raise ValueError("وضعیت حکم نامعتبر است.")
+        query += " AND status = ?"
+        params.append(status)
+    query += " ORDER BY id DESC"
+    conn = get_connection()
+    try:
+        rows = [dict(r) for r in conn.execute(query, params).fetchall()]
+    finally:
+        conn.close()
+    for row in rows:
+        row["decree_type_label"] = _decree_label(row.get("decree_type"))
+        emp = get_employee(row.get("employee_id"))
+        row["employee_name"] = (
+            f"{emp.get('full_name')} ({emp.get('personnel_code')})" if emp else None
+        )
+        row["status_label"] = {"active": "معتبر", "cancelled": "باطل"}.get(
+            row.get("status"), row.get("status")
+        )
+    return rows
+
+
+def save_employee_decree(data, user=None):
+    """ایجاد/ویرایش حکم کارگزینی؛ در صورت انتخاب، رویداد سوابق هم ثبت می‌شود."""
+    _authorize(user, "payroll.employees.manage")
+    data = dict(data or {})
+    employee_id = data.get("employee_id")
+    if not employee_id:
+        raise ValueError("شناسه پرسنل الزامی است.")
+    title = str(data.get("title") or "").strip()
+    if not title:
+        raise ValueError("عنوان حکم الزامی است.")
+    decree_type = str(data.get("decree_type") or "other").strip()
+    if decree_type not in _DECREE_TYPES:
+        raise ValueError("نوع حکم نامعتبر است.")
+    status = str(data.get("status") or "active").strip()
+    if status not in _DECREE_STATUSES:
+        raise ValueError("وضعیت حکم نامعتبر است.")
+    issue_date = (
+        _rule_date(data.get("issue_date"), "تاریخ صدور حکم")
+        if data.get("issue_date") else None
+    )
+    effective_date = (
+        _rule_date(data.get("effective_date"), "تاریخ اجرا")
+        if data.get("effective_date") else None
+    )
+    now_str = _now()
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        _employee_exists(cur, employee_id)
+        values = (
+            employee_id,
+            str(data.get("decree_no") or "").strip() or None,
+            decree_type,
+            title,
+            str(data.get("description") or "").strip() or None,
+            issue_date,
+            effective_date,
+            status,
+        )
+        decree_id = data.get("id")
+        if decree_id:
+            cur.execute(
+                """
+                UPDATE employee_decrees SET employee_id=?, decree_no=?,
+                    decree_type=?, title=?, description=?, issue_date=?,
+                    effective_date=?, status=?, updated_at=?
+                WHERE id=?
+                """,
+                (*values, now_str, decree_id),
+            )
+            if cur.rowcount == 0:
+                raise ValueError(f"حکم با شناسه {decree_id} یافت نشد.")
+        else:
+            cur.execute(
+                """
+                INSERT INTO employee_decrees (
+                    employee_id, decree_no, decree_type, title, description,
+                    issue_date, effective_date, status, created_by,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (*values, _actor_username(user) or None, now_str, now_str),
+            )
+            decree_id = cur.lastrowid
+        # اگر رویداد سوابق هم درخواست شده باشد ثبت کن.
+        record_history = bool(data.get("record_history"))
+        if record_history and not data.get("id"):
+            event_type = {
+                "appointment": "hire", "transfer": "transfer",
+                "promotion": "promotion", "salary": "salary_change",
+                "termination": "termination", "mission": "other",
+                "discipline": "other", "other": "other",
+            }.get(decree_type, "other")
+            cur.execute(
+                """
+                INSERT INTO employee_history (
+                    employee_id, event_type, event_date, title,
+                    description, decree_id, created_by, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    employee_id, event_type, effective_date or issue_date,
+                    title, str(data.get("description") or "").strip() or None,
+                    decree_id, _actor_username(user) or None, now_str,
+                ),
+            )
+        conn.commit()
+        try:
+            log_action(
+                username=_actor_username(user),
+                action="employee_decree_save",
+                object_type="employee_decree",
+                object_id=decree_id,
+                description=f"حکم «{title}» برای پرسنل #{employee_id} ثبت شد.",
+            )
+        except Exception:
+            pass
+        rows = list_employee_decrees()
+        return next((r for r in rows if r["id"] == decree_id), None)
+    finally:
+        conn.close()
+
+
+# ---------- افراد تحت تکفل ----------
+
+def list_employee_dependents(employee_id=None, relation=None, user=None):
+    _authorize(user, "payroll.view")
+    query = "SELECT * FROM employee_dependents WHERE 1=1"
+    params = []
+    if employee_id:
+        query += " AND employee_id = ?"
+        params.append(employee_id)
+    if relation:
+        relation = str(relation).strip()
+        if relation not in _DEPENDENT_RELATIONS:
+            raise ValueError("نسبت فرد تحت تکفل نامعتبر است.")
+        query += " AND relation = ?"
+        params.append(relation)
+    query += " ORDER BY id"
+    conn = get_connection()
+    try:
+        rows = [dict(r) for r in conn.execute(query, params).fetchall()]
+    finally:
+        conn.close()
+    for row in rows:
+        row["relation_label"] = _dependent_label(row.get("relation"))
+        emp = get_employee(row.get("employee_id"))
+        row["employee_name"] = (
+            f"{emp.get('full_name')} ({emp.get('personnel_code')})" if emp else None
+        )
+        row["is_insured"] = bool(row.get("is_insured"))
+    return rows
+
+
+def save_employee_dependent(data, user=None):
+    _authorize(user, "payroll.employees.manage")
+    data = dict(data or {})
+    employee_id = data.get("employee_id")
+    if not employee_id:
+        raise ValueError("شناسه پرسنل الزامی است.")
+    full_name = str(data.get("full_name") or "").strip()
+    if not full_name:
+        raise ValueError("نام فرد تحت تکفل الزامی است.")
+    relation = str(data.get("relation") or "other").strip()
+    if relation not in _DEPENDENT_RELATIONS:
+        raise ValueError("نسبت فرد تحت تکفل نامعتبر است.")
+    birth_date = (
+        _rule_date(data.get("birth_date"), "تاریخ تولد")
+        if data.get("birth_date") else None
+    )
+    now_str = _now()
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        _employee_exists(cur, employee_id)
+        values = (
+            employee_id, full_name, relation,
+            str(data.get("national_id") or "").strip() or None,
+            birth_date,
+            1 if data.get("is_insured") else 0,
+            str(data.get("notes") or "").strip() or None,
+        )
+        dep_id = data.get("id")
+        if dep_id:
+            cur.execute(
+                """
+                UPDATE employee_dependents SET employee_id=?, full_name=?,
+                    relation=?, national_id=?, birth_date=?, is_insured=?,
+                    notes=?, updated_at=?
+                WHERE id=?
+                """,
+                (*values, now_str, dep_id),
+            )
+            if cur.rowcount == 0:
+                raise ValueError(f"فرد تحت تکفل با شناسه {dep_id} یافت نشد.")
+        else:
+            cur.execute(
+                """
+                INSERT INTO employee_dependents (
+                    employee_id, full_name, relation, national_id, birth_date,
+                    is_insured, notes, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (*values, now_str, now_str),
+            )
+            dep_id = cur.lastrowid
+        conn.commit()
+        rows = list_employee_dependents()
+        return next((r for r in rows if r["id"] == dep_id), None)
+    finally:
+        conn.close()
+
+
+def delete_employee_dependent(dependent_id, user=None):
+    """حذف فرد تحت تکفل (فقط رکوردهای ایجادشده توسط کاربر)."""
+    _authorize(user, "payroll.employees.manage")
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        if not cur.execute(
+            "SELECT 1 FROM employee_dependents WHERE id = ?", (dependent_id,)
+        ).fetchone():
+            raise ValueError(f"فرد تحت تکفل با شناسه {dependent_id} یافت نشد.")
+        cur.execute("DELETE FROM employee_dependents WHERE id = ?", (dependent_id,))
+        conn.commit()
+        try:
+            log_action(
+                username=_actor_username(user),
+                action="employee_dependent_delete",
+                object_type="employee_dependent",
+                object_id=dependent_id,
+                description=f"فرد تحت تکفل #{dependent_id} حذف شد.",
+            )
+        except Exception:
+            pass
+        return True
+    finally:
+        conn.close()
+
+
+# ---------- سوابق استخدامی ----------
+
+def list_employee_history(employee_id=None, event_type=None, user=None):
+    _authorize(user, "payroll.view")
+    query = "SELECT * FROM employee_history WHERE 1=1"
+    params = []
+    if employee_id:
+        query += " AND employee_id = ?"
+        params.append(employee_id)
+    if event_type:
+        event_type = str(event_type).strip()
+        if event_type not in _EVENT_TYPES:
+            raise ValueError("نوع رویداد نامعتبر است.")
+        query += " AND event_type = ?"
+        params.append(event_type)
+    query += " ORDER BY event_date DESC, id DESC"
+    conn = get_connection()
+    try:
+        rows = [dict(r) for r in conn.execute(query, params).fetchall()]
+    finally:
+        conn.close()
+    for row in rows:
+        row["event_type_label"] = _event_label(row.get("event_type"))
+        emp = get_employee(row.get("employee_id"))
+        row["employee_name"] = (
+            f"{emp.get('full_name')} ({emp.get('personnel_code')})" if emp else None
+        )
+    return rows
+
+
+def add_employee_history(data, user=None):
+    """ثبت رویداد در سوابق استخدامی (انتقال، ترفیع، تغییر حقوق و…)."""
+    _authorize(user, "payroll.employees.manage")
+    data = dict(data or {})
+    employee_id = data.get("employee_id")
+    if not employee_id:
+        raise ValueError("شناسه پرسنل الزامی است.")
+    title = str(data.get("title") or "").strip()
+    if not title:
+        raise ValueError("عنوان رویداد الزامی است.")
+    event_type = str(data.get("event_type") or "other").strip()
+    if event_type not in _EVENT_TYPES:
+        raise ValueError("نوع رویداد نامعتبر است.")
+    event_date = (
+        _rule_date(data.get("event_date"), "تاریخ رویداد")
+        if data.get("event_date") else None
+    )
+    decree_id = data.get("decree_id")
+    if decree_id:
+        conn_chk = get_connection()
+        try:
+            if not conn_chk.execute(
+                "SELECT 1 FROM employee_decrees WHERE id = ?", (decree_id,)
+            ).fetchone():
+                raise ValueError(f"حکم با شناسه {decree_id} یافت نشد.")
+        finally:
+            conn_chk.close()
+    now_str = _now()
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        _employee_exists(cur, employee_id)
+        cur.execute(
+            """
+            INSERT INTO employee_history (
+                employee_id, event_type, event_date, title, from_value,
+                to_value, description, decree_id, created_by, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                employee_id, event_type, event_date, title,
+                str(data.get("from_value") or "").strip() or None,
+                str(data.get("to_value") or "").strip() or None,
+                str(data.get("description") or "").strip() or None,
+                decree_id, _actor_username(user) or None, now_str,
+            ),
+        )
+        history_id = cur.lastrowid
+        conn.commit()
+        try:
+            log_action(
+                username=_actor_username(user),
+                action="employee_history_add",
+                object_type="employee_history",
+                object_id=history_id,
+                description=f"رویداد «{title}» برای پرسنل #{employee_id} ثبت شد.",
+            )
+        except Exception:
+            pass
+        rows = list_employee_history()
+        return next((r for r in rows if r["id"] == history_id), None)
+    finally:
+        conn.close()
+
+
+def personnel_file_summary(employee_id, user=None):
+    """خلاصه کامل پرونده پرسنلی برای یک کارمند."""
+    _authorize(user, "payroll.view")
+    employee = get_employee(employee_id)
+    if not employee:
+        raise ValueError(f"پرسنل با شناسه {employee_id} یافت نشد.")
+    return {
+        "employee": employee,
+        "contracts": list_employee_contracts(employee_id=employee_id, user=user),
+        "decrees": list_employee_decrees(employee_id=employee_id, user=user),
+        "dependents": list_employee_dependents(employee_id=employee_id, user=user),
+        "history": list_employee_history(employee_id=employee_id, user=user),
+        "work_assignments": list_work_assignments(employee_id=employee_id, user=user),
+        "leave_requests": list_leave_requests(employee_id=employee_id, user=user),
+        "loans": list_loans(employee_id=employee_id, user=user),
+    }
+
+
+# ========================================================
+# ۱۲) مزایا: عیدی، سنوات و حق اولاد
+# ========================================================
+_BENEFIT_KINDS = {"eidi", "seniority", "child_allowance"}
+
+_BENEFIT_LABELS = {
+    "eidi": "عیدی",
+    "seniority": "حق سنوات",
+    "child_allowance": "حق اولاد",
+}
+
+
+def _benefit_label(kind):
+    return _BENEFIT_LABELS.get(kind, kind)
+
+
+def _months_between(start_iso, end_iso):
+    """تعداد ماه‌های کامل بین دو تاریخ ISO."""
+    if not start_iso or not end_iso:
+        return 0
+    try:
+        s = date.fromisoformat(str(start_iso)[:10])
+        e = date.fromisoformat(str(end_iso)[:10])
+    except ValueError:
+        return 0
+    months = (e.year - s.year) * 12 + (e.month - s.month)
+    if e.day < s.day:
+        months -= 1
+    return max(0, months)
+
+
+def _years_of_service(employee, as_of=None):
+    """سال‌های خدمت از hire_date یا قدیمی‌ترین رویداد استخدام."""
+    hire = employee.get("hire_date")
+    if not hire:
+        history = list_employee_history(employee_id=employee["id"])
+        hires = [h for h in history if h.get("event_type") == "hire" and h.get("event_date")]
+        if hires:
+            hire = min(h["event_date"] for h in hires)
+    if not hire:
+        return 0.0
+    end = as_of or date.today().isoformat()
+    try:
+        s = date.fromisoformat(str(hire)[:10])
+        e = date.fromisoformat(str(end)[:10])
+    except ValueError:
+        return 0.0
+    days = (e - s).days
+    return round(days / 365.25, 2)
+
+
+def calculate_eidi(employee_id, year, months_worked=None, user=None):
+    """محاسبه عیدی: base_salary × months/12 با سقف ۳ ماه و کف یک ماه برای سال کامل.
+
+    months_worked در صورت عدم تعیین از hire_date تا پایان سال شمسی موردنظر
+    (یا امروز) تخمین زده می‌شود.
+    """
+    _authorize(user, "payroll.view")
+    emp = get_employee(employee_id)
+    if not emp:
+        raise ValueError(f"پرسنل با شناسه {employee_id} یافت نشد.")
+    base = float(emp.get("base_salary") or 0)
+    if base <= 0:
+        raise ValueError("حقوق پایه پرسنل برای محاسبه عیدی معتبر نیست.")
+
+    if months_worked is None:
+        hire = emp.get("hire_date")
+        if not hire:
+            history = list_employee_history(employee_id=employee_id)
+            hires = [h for h in history if h.get("event_type") == "hire" and h.get("event_date")]
+            hire = min((h["event_date"] for h in hires), default=None)
+        if hire:
+            # پایان سال شمسی ≈ اسفند همان سال؛ برای سادگی تا امروز/پایان دوره.
+            end = date.today().isoformat() if int(year) >= date.today().year - 1 else f"{year}-12-29"
+            months_worked = _months_between(hire, end)
+        else:
+            months_worked = 12
+    months_worked = min(12.0, max(0.0, float(months_worked)))
+
+    amount = base * months_worked / 12.0
+    # سقف قانونی رایج: معادل ۹۰ روز (≈۳ ماه) دستمزد
+    amount = min(amount, base * 3)
+    # برای کارکرد کامل یک سال، حداقل یک ماه عیدی
+    if months_worked >= 12:
+        amount = max(amount, base)
+    amount = round(amount, 2)
+    return {
+        "employee_id": employee_id,
+        "year": int(year),
+        "kind": "eidi",
+        "amount": amount,
+        "base_amount": base,
+        "factor": months_worked,
+        "months_worked": months_worked,
+    }
+
+
+def calculate_seniority(employee_id, year=None, years=None, user=None):
+    """حق سنوات: پایه/۳۰ × سال‌های خدمت (۱ روز دستمزد به ازای هر سال)."""
+    _authorize(user, "payroll.view")
+    emp = get_employee(employee_id)
+    if not emp:
+        raise ValueError(f"پرسنل با شناسه {employee_id} یافت نشد.")
+    base = float(emp.get("base_salary") or 0)
+    if base <= 0:
+        raise ValueError("حقوق پایه پرسنل برای محاسبه سنوات معتبر نیست.")
+    if years is None:
+        years = _years_of_service(emp)
+    years = max(0.0, float(years))
+    daily = base / 30.0
+    amount = round(daily * years, 2)
+    return {
+        "employee_id": employee_id,
+        "year": int(year or date.today().year),
+        "kind": "seniority",
+        "amount": amount,
+        "base_amount": base,
+        "factor": years,
+        "years_of_service": years,
+    }
+
+
+def calculate_child_allowance(employee_id, month=None, user=None):
+    """حق اولاد = تعداد فرزندان تحت تکفل بیمه‌شده × مبلغ هر فرزند (از تنظیمات)."""
+    _authorize(user, "payroll.view")
+    emp = get_employee(employee_id)
+    if not emp:
+        raise ValueError(f"پرسنل با شناسه {employee_id} یافت نشد.")
+    config = get_payroll_config(user=user) or {}
+    per_child = float(config.get("child_allowance_per_child") or 0)
+    if per_child <= 0:
+        raise ValueError("مبلغ حق اولاد در تنظیمات حقوق تعریف نشده است.")
+    dependents = list_employee_dependents(employee_id=employee_id)
+    children = [
+        d for d in dependents
+        if d.get("relation") == "child" and d.get("is_insured")
+    ]
+    amount = round(per_child * len(children), 2)
+    return {
+        "employee_id": employee_id,
+        "year": int(month[0]) if isinstance(month, (list, tuple)) else int((month or date.today().year)),
+        "kind": "child_allowance",
+        "amount": amount,
+        "base_amount": per_child,
+        "factor": len(children),
+        "children_count": len(children),
+    }
+
+
+def list_payroll_benefits(employee_id=None, year=None, kind=None, user=None):
+    _authorize(user, "payroll.view")
+    query = "SELECT * FROM payroll_benefits WHERE 1=1"
+    params = []
+    if employee_id:
+        query += " AND employee_id = ?"
+        params.append(employee_id)
+    if year:
+        query += " AND year = ?"
+        params.append(int(year))
+    if kind:
+        kind = str(kind).strip()
+        if kind not in _BENEFIT_KINDS:
+            raise ValueError("نوع مزیت نامعتبر است.")
+        query += " AND kind = ?"
+        params.append(kind)
+    query += " ORDER BY year DESC, id DESC"
+    conn = get_connection()
+    try:
+        rows = [dict(r) for r in conn.execute(query, params).fetchall()]
+    finally:
+        conn.close()
+    for row in rows:
+        row["kind_label"] = _benefit_label(row.get("kind"))
+        emp = get_employee(row.get("employee_id"))
+        row["employee_name"] = (
+            f"{emp.get('full_name')} ({emp.get('personnel_code')})" if emp else None
+        )
+    return rows
+
+
+def save_payroll_benefit(data, user=None):
+    """ذخیره/به‌روزرسانی نتیجه محاسبه مزیت (upsert روی employee+year+kind)."""
+    _authorize(user, "payroll.employees.manage")
+    data = dict(data or {})
+    employee_id = data.get("employee_id")
+    if not employee_id:
+        raise ValueError("شناسه پرسنل الزامی است.")
+    kind = str(data.get("kind") or "").strip()
+    if kind not in _BENEFIT_KINDS:
+        raise ValueError("نوع مزیت نامعتبر است (eidi/seniority/child_allowance).")
+    year = data.get("year")
+    if not year:
+        raise ValueError("سال الزامی است.")
+    year = int(year)
+    amount = _number(data.get("amount"), "مبلغ", 0.0, 0.0)
+    base_amount = _number(data.get("base_amount"), "مبلغ پایه", 0.0, 0.0)
+    factor = _number(data.get("factor"), "ضریب", 0.0, 0.0)
+    now_str = _now()
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        _employee_exists(cur, employee_id)
+        cur.execute(
+            """
+            INSERT INTO payroll_benefits (
+                employee_id, year, kind, amount, base_amount, factor,
+                notes, created_by, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(employee_id, year, kind) DO UPDATE SET
+                amount = excluded.amount,
+                base_amount = excluded.base_amount,
+                factor = excluded.factor,
+                notes = excluded.notes,
+                updated_at = excluded.updated_at
+            """,
+            (
+                employee_id, year, kind, amount, base_amount, factor,
+                str(data.get("notes") or "").strip() or None,
+                _actor_username(user) or None, now_str, now_str,
+            ),
+        )
+        conn.commit()
+        try:
+            log_action(
+                username=_actor_username(user),
+                action="payroll_benefit_save",
+                object_type="payroll_benefit",
+                object_id=f"{employee_id}-{year}-{kind}",
+                description=f"مزیت {_benefit_label(kind)} برای پرسنل #{employee_id} ثبت شد.",
+            )
+        except Exception:
+            pass
+        rows = list_payroll_benefits()
+        match = [
+            r for r in rows
+            if r["employee_id"] == employee_id and r["year"] == year and r["kind"] == kind
+        ]
+        return match[0] if match else None
+    finally:
+        conn.close()
+
+
+def run_benefit_calculation(kind, employee_id, year, months_worked=None, user=None):
+    """محاسبه و ذخیره یک‌جا؛ kind ∈ {eidi, seniority, child_allowance}."""
+    _authorize(user, "payroll.view")
+    if kind == "eidi":
+        result = calculate_eidi(employee_id, year, months_worked=months_worked, user=user)
+    elif kind == "seniority":
+        result = calculate_seniority(employee_id, year=year, user=user)
+    elif kind == "child_allowance":
+        result = calculate_child_allowance(employee_id, month=year, user=user)
+    else:
+        raise ValueError("نوع مزیت نامعتبر است.")
+    return save_payroll_benefit(result, user=user)
+
+
+def benefits_summary(employee_id=None, year=None, user=None):
+    """خلاصه مزایا برای گزارش/فیش: جمع مزایای هر نوع."""
+    _authorize(user, "payroll.view")
+    rows = list_payroll_benefits(employee_id=employee_id, year=year, user=user)
+    totals = {"eidi": 0.0, "seniority": 0.0, "child_allowance": 0.0}
+    for row in rows:
+        totals[row["kind"]] = totals.get(row["kind"], 0.0) + float(row.get("amount") or 0)
+    return {
+        "rows": rows,
+        "totals": {k: round(v, 2) for k, v in totals.items()},
+        "grand_total": round(sum(totals.values()), 2),
+    }
+
+
+# ========================================================
+# ۱۳) معافیت‌های مالیاتی و اسناد مالیاتی
+# ========================================================
+_EXEMPTION_TYPES = {
+    "insurance", "family", "disability", "charity", "regional",
+    "other",
+}
+_EXEMPTION_LABELS = {
+    "insurance": "معافیت بیمه‌ای",
+    "family": "معافیت خانوادگی",
+    "disability": "معافیت جانبازان",
+    "charity": "کمک‌های خیریه",
+    "regional": "معافیت منطقه‌ای",
+    "other": "سایر",
+}
+_DOC_KINDS = {"withholding", "annual"}
+_DOC_KIND_LABELS = {"withholding": "کسر در ", "annual": "اظهارنامه سالانه"}
+_DOC_STATUSES = {"draft", "issued", "cancelled"}
+_DOC_STATUS_LABELS = {"draft": "پیش‌نویس", "issued": "صادرشده", "cancelled": "باطل"}
+
+
+def _exemption_label(value):
+    return _EXEMPTION_LABELS.get(value, value)
+
+
+def _doc_kind_label(value):
+    return _DOC_KIND_LABELS.get(value, value)
+
+
+def _doc_status_label(value):
+    return _DOC_STATUS_LABELS.get(value, value)
+
+
+# ---------- معافیت‌های مالیاتی پرسنل ----------
+
+def list_tax_exemptions(employee_id=None, status=None, user=None):
+    _authorize(user, "payroll.view")
+    query = "SELECT * FROM tax_exemptions WHERE 1=1"
+    params = []
+    if employee_id:
+        query += " AND employee_id = ?"
+        params.append(employee_id)
+    if status:
+        status = str(status).strip()
+        if status not in {"active", "inactive"}:
+            raise ValueError("وضعیت معافیت نامعتبر است.")
+        query += " AND status = ?"
+        params.append(status)
+    query += " ORDER BY id DESC"
+    conn = get_connection()
+    try:
+        rows = [dict(r) for r in conn.execute(query, params).fetchall()]
+    finally:
+        conn.close()
+    for row in rows:
+        row["exemption_type_label"] = _exemption_label(row.get("exemption_type"))
+        emp = get_employee(row.get("employee_id"))
+        row["employee_name"] = (
+            f"{emp.get('full_name')} ({emp.get('personnel_code')})" if emp else None
+        )
+    return rows
+
+
+def save_tax_exemption(data, user=None):
+    _authorize(user, "payroll.rules.manage")
+    data = dict(data or {})
+    employee_id = data.get("employee_id")
+    if not employee_id:
+        raise ValueError("شناسه پرسنل الزامی است.")
+    exemption_type = str(data.get("exemption_type") or "other").strip()
+    if exemption_type not in _EXEMPTION_TYPES:
+        raise ValueError("نوع معافیت نامعتبر است.")
+    amount = _number(data.get("amount"), "مبلغ معافیت", 0.0, 0.0)
+    status = str(data.get("status") or "active").strip()
+    if status not in {"active", "inactive"}:
+        raise ValueError("وضعیت معافیت نامعتبر است.")
+    period_start = (
+        _rule_date(data.get("period_start"), "شروع معافیت")
+        if data.get("period_start") else None
+    )
+    period_end = (
+        _rule_date(data.get("period_end"), "پایان معافیت")
+        if data.get("period_end") else None
+    )
+    if period_start and period_end and period_end < period_start:
+        raise ValueError("تاریخ پایان نمی‌تواند قبل از شروع باشد.")
+    now_str = _now()
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        _employee_exists(cur, employee_id)
+        values = (
+            employee_id, exemption_type,
+            str(data.get("title") or "").strip() or None,
+            amount, period_start, period_end, status,
+            str(data.get("notes") or "").strip() or None,
+        )
+        ex_id = data.get("id")
+        if ex_id:
+            cur.execute(
+                """
+                UPDATE tax_exemptions SET employee_id=?, exemption_type=?, title=?,
+                    amount=?, period_start=?, period_end=?, status=?, notes=?,
+                    updated_at=?
+                WHERE id=?
+                """,
+                (*values, now_str, ex_id),
+            )
+            if cur.rowcount == 0:
+                raise ValueError(f"معافیت با شناسه {ex_id} یافت نشد.")
+        else:
+            cur.execute(
+                """
+                INSERT INTO tax_exemptions (
+                    employee_id, exemption_type, title, amount, period_start,
+                    period_end, status, notes, created_by, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (*values, _actor_username(user) or None, now_str, now_str),
+            )
+            ex_id = cur.lastrowid
+        conn.commit()
+        try:
+            log_action(
+                username=_actor_username(user),
+                action="tax_exemption_save",
+                object_type="tax_exemption",
+                object_id=ex_id,
+                description=f"معافیت مالیاتی برای پرسنل #{employee_id} ثبت شد.",
+            )
+        except Exception:
+            pass
+        rows = list_tax_exemptions()
+        return next((r for r in rows if r["id"] == ex_id), None)
+    finally:
+        conn.close()
+
+
+def employee_tax_exemption_total(employee_id, as_of=None, user=None):
+    """جمع معافیت‌های فعال پرسنل در تاریخ مبنا (مبلغ ماهانه)."""
+    _authorize(user, "payroll.view")
+    day = _rule_date(as_of, "تاریخ مبنا") if as_of else date.today().isoformat()
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            """
+            SELECT amount FROM tax_exemptions
+            WHERE employee_id = ? AND status = 'active'
+              AND (period_start IS NULL OR period_start <= ?)
+              AND (period_end IS NULL OR period_end >= ?)
+            """,
+            (employee_id, day, day),
+        ).fetchall()
+    finally:
+        conn.close()
+    return round(sum(float(r["amount"] or 0) for r in rows), 2)
+
+
+# ---------- اسناد مالیاتی ----------
+
+def list_tax_documents(employee_id=None, year=None, kind=None, user=None):
+    _authorize(user, "payroll.view")
+    query = "SELECT * FROM tax_documents WHERE 1=1"
+    params = []
+    if employee_id:
+        query += " AND employee_id = ?"
+        params.append(employee_id)
+    if year:
+        query += " AND year = ?"
+        params.append(int(year))
+    if kind:
+        kind = str(kind).strip()
+        if kind not in _DOC_KINDS:
+            raise ValueError("نوع سند مالیاتی نامعتبر است.")
+        query += " AND kind = ?"
+        params.append(kind)
+    query += " ORDER BY year DESC, id DESC"
+    conn = get_connection()
+    try:
+        rows = [dict(r) for r in conn.execute(query, params).fetchall()]
+    finally:
+        conn.close()
+    for row in rows:
+        row["kind_label"] = _doc_kind_label(row.get("kind"))
+        row["status_label"] = _doc_status_label(row.get("status"))
+        emp = get_employee(row.get("employee_id"))
+        row["employee_name"] = (
+            f"{emp.get('full_name')} ({emp.get('personnel_code')})" if emp else None
+        )
+    return rows
+
+
+def save_tax_document(data, user=None):
+    _authorize(user, "payroll.rules.manage")
+    data = dict(data or {})
+    employee_id = data.get("employee_id")
+    if not employee_id:
+        raise ValueError("شناسه پرسنل الزامی است.")
+    year = data.get("year")
+    if not year:
+        raise ValueError("سال الزامی است.")
+    year = int(year)
+    kind = str(data.get("kind") or "withholding").strip()
+    if kind not in _DOC_KINDS:
+        raise ValueError("نوع سند مالیاتی نامعتبر است.")
+    status = str(data.get("status") or "draft").strip()
+    if status not in _DOC_STATUSES:
+        raise ValueError("وضعیت سند نامعتبر است.")
+    issued_date = (
+        _rule_date(data.get("issued_date"), "تاریخ صدور")
+        if data.get("issued_date") else None
+    )
+    now_str = _now()
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        _employee_exists(cur, employee_id)
+        values = (
+            employee_id, year, kind,
+            _number(data.get("total_income"), "جمع درآمد", 0.0, 0.0),
+            _number(data.get("total_tax"), "مالیات", 0.0, 0.0),
+            _number(data.get("total_insurance"), "بیمه", 0.0, 0.0),
+            status, issued_date,
+            str(data.get("notes") or "").strip() or None,
+        )
+        doc_id = data.get("id")
+        if not doc_id:
+            existing = cur.execute(
+                "SELECT id FROM tax_documents WHERE employee_id = ? AND year = ? AND kind = ?",
+                (employee_id, year, kind),
+            ).fetchone()
+            doc_id = existing["id"] if existing else None
+        if doc_id:
+            cur.execute(
+                """
+                UPDATE tax_documents SET employee_id=?, year=?, kind=?,
+                    total_income=?, total_tax=?, total_insurance=?, status=?,
+                    issued_date=?, notes=?, updated_at=?
+                WHERE id=?
+                """,
+                (*values, now_str, doc_id),
+            )
+            if cur.rowcount == 0:
+                raise ValueError(f"سند با شناسه {doc_id} یافت نشد.")
+        else:
+            cur.execute(
+                """
+                INSERT INTO tax_documents (
+                    employee_id, year, kind, total_income, total_tax,
+                    total_insurance, status, issued_date, notes, created_by,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (*values, _actor_username(user) or None, now_str, now_str),
+            )
+            doc_id = cur.lastrowid
+        conn.commit()
+        try:
+            log_action(
+                username=_actor_username(user),
+                action="tax_document_save",
+                object_type="tax_document",
+                object_id=doc_id,
+                description=f"سند مالیاتی #{doc_id} برای پرسنل #{employee_id} ثبت شد.",
+            )
+        except Exception:
+            pass
+        rows = list_tax_documents()
+        return next((r for r in rows if r["id"] == doc_id), None)
+    finally:
+        conn.close()
+
+
+def build_tax_document_from_slips(employee_id, year, kind="withholding", user=None):
+    """ساخت سند مالیاتی سالانه از روی فیش‌های تأییدشده همان سال."""
+    _authorize(user, "payroll.rules.manage")
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            """
+            SELECT s.gross_salary, s.total_deductions, s.net_salary,
+                   s.employee_insurance, s.employer_insurance, s.tax_amount,
+                   r.status AS run_status
+            FROM payroll_slips s
+            JOIN payroll_runs r ON r.id = s.payroll_run_id
+            WHERE s.employee_id = ? AND r.year = ?
+              AND r.status IN ('approved', 'paid')
+            """,
+            (employee_id, int(year)),
+        ).fetchall()
+    finally:
+        conn.close()
+    if not rows:
+        raise ValueError("فیش تأییدشده‌ای برای این پرسنل در آن سال یافت نشد.")
+    total_income = round(sum(float(r["gross_salary"] or 0) for r in rows), 2)
+    total_tax = round(sum(float(r["tax_amount"] or 0) for r in rows), 2)
+    total_insurance = round(
+        sum(
+            float(r["employee_insurance"] or 0) + float(r["employer_insurance"] or 0)
+            for r in rows
+        ),
+        2,
+    )
+    return save_tax_document(
+        {
+            "employee_id": employee_id,
+            "year": int(year),
+            "kind": kind,
+            "total_income": total_income,
+            "total_tax": total_tax,
+            "total_insurance": total_insurance,
+            "status": "draft",
+            "notes": "تولیدشده خودکار از فیش‌های تأییدشده",
+        },
+        user=user,
+    )
+
+
+# ========================================================
+# ۱۴) خروجی‌های بانکی/بیمه/مالیات و تسویه‌حساب کارکنان
+# ========================================================
+import csv
+import io
+
+
+def _slips_for_period(year, month, run_status=None, user=None):
+    _authorize(user, "payroll.view", "payroll.export")
+    query = """
+        SELECT s.*, e.full_name, e.personnel_code, e.national_id,
+               e.bank_account, e.phone, r.period_name AS run_title, r.status AS run_status
+        FROM payroll_slips s
+        JOIN payroll_runs r ON r.id = s.payroll_run_id
+        LEFT JOIN employees e ON e.id = s.employee_id
+        WHERE r.year = ? AND r.month = ?
+    """
+    params = [int(year), int(month)]
+    if run_status:
+        query += " AND r.status = ?"
+        params.append(run_status)
+    query += " ORDER BY e.personnel_code"
+    conn = get_connection()
+    try:
+        return [dict(r) for r in conn.execute(query, params).fetchall()]
+    finally:
+        conn.close()
+
+
+def export_bank_file(year, month, run_status="paid", user=None):
+    """فایل پرداخت بانکی (CSV) برای یک دوره — فقط فیش‌های با وضعیت مشخص."""
+    _authorize(user, "payroll.export")
+    slips = _slips_for_period(year, month, run_status=run_status, user=user)
+    if not slips:
+        raise ValueError("فیشی با وضعیت موردنظر برای این دوره یافت نشد.")
+    out_dir = exports_dir()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / f"bank_payment_{year}_{month}.csv"
+    with open(path, "w", newline="", encoding="utf-8-sig") as fh:
+        writer = csv.writer(fh)
+        writer.writerow([
+            "personnel_code", "full_name", "national_id",
+            "bank_account", "phone", "net_salary", "run_title",
+        ])
+        for s in slips:
+            writer.writerow([
+                s.get("personnel_code") or "",
+                s.get("full_name") or "",
+                s.get("national_id") or "",
+                s.get("bank_account") or "",
+                s.get("phone") or "",
+                f"{float(s.get('net_salary') or 0):.2f}",
+                s.get("run_title") or "",
+            ])
+    try:
+        log_action(
+            username=_actor_username(user),
+            action="payroll_export_bank",
+            object_type="payroll_run",
+            description=f"فایل پرداخت بانکی {year}/{month} صادر شد.",
+        )
+    except Exception:
+        pass
+    return {"path": str(path), "count": len(slips)}
+
+
+def insurance_report(year, month, user=None):
+    """گزارش بیمه دوره: جمع پایه، سهم کارمند و کارفرما به تفکیک پرسنل."""
+    _authorize(user, "payroll.view")
+    slips = _slips_for_period(year, month, user=user)
+    rows = []
+    total_base = total_emp = total_er = 0.0
+    for s in slips:
+        base = round(
+            float(s.get("base_salary") or 0)
+            + float(s.get("housing_allowance") or 0)
+            + float(s.get("food_allowance") or 0),
+            2,
+        )
+        emp_ins = float(s.get("employee_insurance") or 0)
+        er_ins = float(s.get("employer_insurance") or 0)
+        rows.append({
+            "employee_id": s.get("employee_id"),
+            "personnel_code": s.get("personnel_code"),
+            "full_name": s.get("full_name"),
+            "insurance_base": base,
+            "employee_insurance": emp_ins,
+            "employer_insurance": er_ins,
+            "total_insurance": round(emp_ins + er_ins, 2),
+        })
+        total_base += base
+        total_emp += emp_ins
+        total_er += er_ins
+    return {
+        "year": int(year), "month": int(month),
+        "rows": rows,
+        "total_base": round(total_base, 2),
+        "total_employee_insurance": round(total_emp, 2),
+        "total_employer_insurance": round(total_er, 2),
+        "total_insurance": round(total_emp + total_er, 2),
+    }
+
+
+def tax_report(year, month=None, user=None):
+    """گزارش مالیات: جمع مالیات و معافیت‌ها به تفکیک پرسنل برای یک دوره/سال."""
+    _authorize(user, "payroll.view")
+    if month:
+        slips = _slips_for_period(year, month, user=user)
+        rows = [
+            {
+                "employee_id": s.get("employee_id"),
+                "personnel_code": s.get("personnel_code"),
+                "full_name": s.get("full_name"),
+                "gross_salary": float(s.get("gross_salary") or 0),
+                "tax_amount": float(s.get("tax_amount") or 0),
+                "net_salary": float(s.get("net_salary") or 0),
+            }
+            for s in slips
+        ]
+    else:
+        conn = get_connection()
+        try:
+            raw = conn.execute(
+                """
+                SELECT td.*, e.personnel_code, e.full_name
+                FROM tax_documents td
+                LEFT JOIN employees e ON e.id = td.employee_id
+                WHERE td.year = ?
+                ORDER BY e.personnel_code
+                """,
+                (int(year),),
+            ).fetchall()
+        finally:
+            conn.close()
+        rows = [dict(r) for r in raw]
+    return {
+        "year": int(year), "month": int(month) if month else None,
+        "rows": rows,
+        "total_tax": round(sum(float(r.get("tax_amount") or r.get("total_tax") or 0) for r in rows), 2),
+        "total_income": round(sum(float(r.get("gross_salary") or r.get("total_income") or 0) for r in rows), 2),
+    }
+
+
+def export_tax_report_csv(year, month=None, user=None):
+    """خروجی CSV گزارش مالیات."""
+    _authorize(user, "payroll.export")
+    report = tax_report(year, month=month, user=user)
+    if not report["rows"]:
+        raise ValueError("داده‌ای برای گزارش مالیات یافت نشد.")
+    out_dir = exports_dir()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    suffix = f"_{month}" if month else ""
+    path = out_dir / f"tax_report_{year}{suffix}.csv"
+    with open(path, "w", newline="", encoding="utf-8-sig") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["personnel_code", "full_name", "gross_or_income", "tax", "net_or_total"])
+        for r in report["rows"]:
+            writer.writerow([
+                r.get("personnel_code") or "",
+                r.get("full_name") or "",
+                f"{float(r.get('gross_salary') or r.get('total_income') or 0):.2f}",
+                f"{float(r.get('tax_amount') or r.get('total_tax') or 0):.2f}",
+                f"{float(r.get('net_salary') or 0):.2f}",
+            ])
+    return {"path": str(path), "count": len(report["rows"])}
+
+
+# ---------- تسویه‌حساب کارکنان ----------
+
+def calculate_settlement(employee_id, settlement_date=None, user=None):
+    """محاسبه تسویه‌حساب: حقوق معوق، مانده مرخصی، عیدی/سنوات، وام باقی‌مانده.
+
+    خروجی شامل اقلام و جمع کل است؛ ذخیره جداگانه با save_settlement انجام می‌شود.
+    """
+    _authorize(user, "payroll.view")
+    emp = get_employee(employee_id)
+    if not emp:
+        raise ValueError(f"پرسنل با شناسه {employee_id} یافت نشد.")
+    day = _rule_date(settlement_date, "تاریخ تسویه") if settlement_date else date.today().isoformat()
+    year = int(day[:4]) if len(day) >= 4 else date.today().year
+
+    breakdown = []
+
+    # ۱) مانده مرخصی استحقاقی (روزانه = حقوق پایه / ۳۰)
+    base = float(emp.get("base_salary") or 0)
+    daily = round(base / 30.0, 2) if base else 0.0
+    leave_total_days = 0.0
+    balances = list_leave_balances(employee_id=employee_id, user=user)
+    for b in balances:
+        remaining = float(b.get("remaining_days") or 0)
+        if remaining > 0:
+            leave_total_days += remaining
+    leave_amount = round(leave_total_days * daily, 2)
+    breakdown.append({
+        "key": "leave_balance", "label": "مانده مرخصی",
+        "days": leave_total_days, "amount": leave_amount,
+    })
+
+    # ۲) عیدی و سنوات (آخرین محاسبه ثبت‌شده، بدون در نظر گرفتن سال شمسی/میلادی)
+    benefits = list_payroll_benefits(employee_id=employee_id, user=user)
+    latest_year = max((int(b["year"]) for b in benefits), default=None)
+    benefits = [b for b in benefits if int(b["year"]) == latest_year] if latest_year else []
+    eidi = next((b for b in benefits if b["kind"] == "eidi"), None)
+    seniority = next((b for b in benefits if b["kind"] == "seniority"), None)
+    for b, label in ((eidi, "عیدی"), (seniority, "حق سنوات")):
+        if b:
+            breakdown.append({
+                "key": b["kind"], "label": label,
+                "amount": float(b.get("amount") or 0),
+            })
+
+    # ۳) وام‌های تسویه‌نشده (ماندهPrincipal)
+    loans = list_loans(employee_id=employee_id, status="active", user=user)
+    loan_remaining = 0.0
+    for loan in loans:
+        loan_remaining += float(
+            loan.get("remaining") or loan.get("remaining_amount") or 0
+        )
+    if loan_remaining:
+        breakdown.append({
+            "key": "loan_remaining", "label": "کسر مانده وام",
+            "amount": -loan_remaining,
+        })
+
+    # ۴) فیش‌های پرداخت‌نشده (در صورت وجود)
+    conn = get_connection()
+    try:
+        unpaid = conn.execute(
+            """
+            SELECT s.net_salary FROM payroll_slips s
+            JOIN payroll_runs r ON r.id = s.payroll_run_id
+            WHERE s.employee_id = ? AND r.status = 'approved'
+            """,
+            (employee_id,),
+        ).fetchall()
+    finally:
+        conn.close()
+    unpaid_amount = round(sum(float(r["net_salary"] or 0) for r in unpaid), 2)
+    if unpaid_amount:
+        breakdown.append({
+            "key": "unpaid_slips", "label": "فیش‌های پرداخت‌نشده",
+            "amount": unpaid_amount,
+        })
+
+    total = round(sum(float(b["amount"]) for b in breakdown), 2)
+    return {
+        "employee_id": employee_id,
+        "employee_name": f"{emp.get('full_name')} ({emp.get('personnel_code')})",
+        "settlement_date": day,
+        "breakdown": breakdown,
+        "total_amount": total,
+    }
+
+
+def save_settlement(data, user=None):
+    """ذخیره تسویه‌حساب محاسبه‌شده."""
+    _authorize(user, "payroll.employees.manage")
+    data = dict(data or {})
+    employee_id = data.get("employee_id")
+    if not employee_id:
+        raise ValueError("شناسه پرسنل الزامی است.")
+    day = _rule_date(data.get("settlement_date"), "تاریخ تسویه") if data.get("settlement_date") else date.today().isoformat()
+    total = _number(data.get("total_amount"), "مبلغ تسویه", 0.0, 0.0)
+    breakdown = data.get("breakdown") or []
+    if isinstance(breakdown, (list, tuple)):
+        breakdown_json = json.dumps(breakdown, ensure_ascii=False)
+    else:
+        breakdown_json = str(breakdown)
+    status = str(data.get("status") or "draft").strip()
+    if status not in {"draft", "paid", "cancelled"}:
+        raise ValueError("وضعیت تسویه‌حساب نامعتبر است.")
+    now_str = _now()
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        _employee_exists(cur, employee_id)
+        cur.execute(
+            """
+            INSERT INTO employee_settlements (
+                employee_id, settlement_date, total_amount, breakdown_json,
+                status, notes, created_by, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                employee_id, day, total, breakdown_json, status,
+                str(data.get("notes") or "").strip() or None,
+                _actor_username(user) or None, now_str, now_str,
+            ),
+        )
+        settlement_id = cur.lastrowid
+        conn.commit()
+        try:
+            log_action(
+                username=_actor_username(user),
+                action="employee_settlement_save",
+                object_type="employee_settlement",
+                object_id=settlement_id,
+                description=f"تسویه‌حساب پرسنل #{employee_id} ثبت شد.",
+            )
+        except Exception:
+            pass
+        return get_settlement(settlement_id)
+    finally:
+        conn.close()
+
+
+def get_settlement(settlement_id, user=None):
+    _authorize(user, "payroll.view")
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT * FROM employee_settlements WHERE id = ?", (settlement_id,)
+        ).fetchone()
+        if not row:
+            return None
+        data = dict(row)
+        try:
+            data["breakdown"] = json.loads(data.get("breakdown_json") or "[]")
+        except Exception:
+            data["breakdown"] = []
+        emp = get_employee(data.get("employee_id"))
+        data["employee_name"] = (
+            f"{emp.get('full_name')} ({emp.get('personnel_code')})" if emp else None
+        )
+        return data
+    finally:
+        conn.close()
+
+
+def list_settlements(employee_id=None, status=None, user=None):
+    _authorize(user, "payroll.view")
+    query = "SELECT * FROM employee_settlements WHERE 1=1"
+    params = []
+    if employee_id:
+        query += " AND employee_id = ?"
+        params.append(employee_id)
+    if status:
+        status = str(status).strip()
+        if status not in {"draft", "paid", "cancelled"}:
+            raise ValueError("وضعیت تسویه‌حساب نامعتبر است.")
+        query += " AND status = ?"
+        params.append(status)
+    query += " ORDER BY settlement_date DESC, id DESC"
+    conn = get_connection()
+    try:
+        rows = [dict(r) for r in conn.execute(query, params).fetchall()]
+    finally:
+        conn.close()
+    for row in rows:
+        try:
+            row["breakdown"] = json.loads(row.get("breakdown_json") or "[]")
+        except Exception:
+            row["breakdown"] = []
+        emp = get_employee(row.get("employee_id"))
+        row["employee_name"] = (
+            f"{emp.get('full_name')} ({emp.get('personnel_code')})" if emp else None
+        )
+        row["status_label"] = {"draft": "پیش‌نویس", "paid": "پرداخت‌شده", "cancelled": "باطل"}.get(
+            row.get("status"), row.get("status")
+        )
+    return rows
