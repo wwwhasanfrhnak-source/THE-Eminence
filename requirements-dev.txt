@@ -1,3 +1,6 @@
 -r requirements.txt
 pytest>=9.0.3
 cryptography>=49.0.0
+# GUI deps needed by mobile_app/tests (core.zoom imports kivymd)
+kivy==2.3.1
+kivymd==1.2.0
