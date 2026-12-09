@@ -30,6 +30,8 @@ from electrocalc.utils.paths import media_dir
 _STATUS_LABELS = catalog.ACCOUNT_STATUS_LABELS
 _PLATFORM_FA = {"windows": "ویندوز", "android": "اندروید"}
 _ROLE_FA = {"admin": "مدیر", "engineer": "مهندس", "viewer": "ناظر"}
+_ROLE_FA_REV = {v: k for k, v in _ROLE_FA.items()}
+_STATUS_FA_REV = {v: k for k, v in _STATUS_LABELS.items()}
 
 # مجوزهای عمومی اولیه برای حساب جدید؛ هیچ دسترسی شغلی از نقش استنتاج نمی‌شود.
 _BASE_NEW_USER_PERMISSIONS = [
@@ -115,6 +117,8 @@ class UsersTab(ScrollableFrame):
                    command=self._change_status).pack(side="right", padx=3)
         ttk.Button(secondary, text="نشست‌ها و دستگاه‌ها",
                    command=self._open_sessions).pack(side="right", padx=3)
+        ttk.Button(secondary, text="📤 خروجی حساب",
+                   command=self._export_account).pack(side="right", padx=3)
         ttk.Button(secondary, text="فعالیت کاربر",
                    command=self._open_activity).pack(side="right", padx=3)
         ttk.Button(secondary, text="ویرایش مجوزها",
@@ -141,7 +145,7 @@ class UsersTab(ScrollableFrame):
             status_box, textvariable=self.status_var, state="readonly",
             width=18,
             values=["همه (بدون بایگانی)", "همه (همراه بایگانی)",
-                    "فعال", "غیرفعال", "مسدود", "بایگانی"])
+                    "فعال", "غیرفعال", "مسدود", "بایگانی", "حذف شده"])
         self.status_combo.pack(pady=(2, 0))
         self.status_combo.bind("<<ComboboxSelected>>",
                                lambda e: self.refresh())
@@ -210,6 +214,7 @@ class UsersTab(ScrollableFrame):
         self.tree.tag_configure("blocked", foreground=p["danger"])
         self.tree.tag_configure("disabled", foreground=p.get("warning", p["muted"]))
         self.tree.tag_configure("archived", foreground=p["muted"])
+        self.tree.tag_configure("deleted", foreground=p["danger"])
         self.tree.tag_configure("active", foreground=p["text"])
 
         vsb = ttk.Scrollbar(table_frame, orient="vertical",
@@ -264,6 +269,7 @@ class UsersTab(ScrollableFrame):
             "غیرفعال": ("disabled", False),
             "مسدود": ("blocked", False),
             "بایگانی": ("archived", False),
+            "حذف شده": ("deleted", False),
         }
         status, include_archived = status_map.get(
             self.status_var.get(), (None, False))
@@ -374,6 +380,56 @@ class UsersTab(ScrollableFrame):
     def _selected_username(self):
         user = self._selected_user()
         return user["username"] if user else None
+
+    def _export_account(self):
+        username = self._selected_username()
+        if not username:
+            return
+        try:
+            security.require("users.view")
+        except PermissionError:
+            messagebox.showerror("دسترسی", "مجوز لازم را ندارید.",
+                                 parent=self.winfo_toplevel())
+            return
+        from tkinter import filedialog, simpledialog
+        path = filedialog.asksaveasfilename(
+            parent=self.winfo_toplevel(),
+            title="خروجی حساب کاربری",
+            defaultextension=".ecacc",
+            filetypes=[("فایل حساب ElectroCalc", "*.ecacc"),
+                       ("همه فایل‌ها", "*.*")],
+            initialfile=f"account_{username}.ecacc",
+        )
+        if not path:
+            return
+        passphrase = simpledialog.askstring(
+            "گذرواژه فایل",
+            "یک گذرواژه برای رمزنگاری فایل حساب انتخاب کنید\n"
+            "(حداقل ۶ کاراکتر — این گذرواژه را به کاربر می‌دهید):",
+            show="*", parent=self.winfo_toplevel())
+        if not passphrase:
+            return
+        confirm = simpledialog.askstring(
+            "تأیید گذرواژه",
+            "گذرواژه را دوباره وارد کنید:",
+            show="*", parent=self.winfo_toplevel())
+        if confirm != passphrase:
+            messagebox.showerror("خطا", "گذرواژه‌ها یکسان نیستند.",
+                                 parent=self.winfo_toplevel())
+            return
+        try:
+            from electrocalc.core import account_transfer
+            account_transfer.export_account(username, passphrase, path)
+        except Exception as exc:
+            messagebox.showerror("خروجی حساب", str(exc),
+                                 parent=self.winfo_toplevel())
+            return
+        messagebox.showinfo(
+            "خروجی حساب",
+            f"فایل حساب «{username}» ساخته شد:\n{path}\n\n"
+            "این فایل را از راه دور (تلگرام، ایمیل و…) برای کاربر بفرستید "
+            "و گذرواژه فایل را جداگانه به او اطلاع دهید.",
+            parent=self.winfo_toplevel())
 
     def _actor(self):
         return security.current_actor() or getattr(
@@ -541,15 +597,16 @@ class UsersTab(ScrollableFrame):
                                  parent=self.winfo_toplevel())
             return
         if not messagebox.askyesno(
-                "بایگانی حساب",
-                f"حساب «{username}» بایگانی شود؟\n\n"
-                "سوابق، پروژه‌ها، گزارش‌ها و اطلاعات ثبت‌شده این کاربر "
-                "حفظ می‌شود و فقط دسترسی او قطع می‌گردد.",
+                "حذف کاربر",
+                f"کاربر «{username}» حذف شود؟\n\n"
+                "سوابق، پروژه‌ها، گزارش‌ها و آمار این کاربر حفظ می‌شود "
+                "و فقط دسترسی او برای همیشه قطع می‌گردد.\n"
+                "(برای دیدن او فیلتر وضعیت را روی «همه (همراه بایگانی)» بگذارید.)",
                 parent=self.winfo_toplevel()):
             return
         try:
-            users_module.archive_user(self._actor(), username)
-            messagebox.showinfo("موفق", "حساب بایگانی شد و سوابق آن حفظ شد.",
+            users_module.delete_user(self._actor(), username)
+            messagebox.showinfo("موفق", "کاربر حذف شد و سوابق او حفظ شد.",
                                 parent=self.winfo_toplevel())
             self.refresh()
         except Exception as e:
@@ -596,6 +653,7 @@ class StatusDialog:
             "disabled": "ورود موقتاً بسته می‌شود؛ اطلاعات حفظ می‌شود.",
             "blocked": "دسترسی مسدود و همه نشست‌ها لغو می‌شود.",
             "archived": "حساب بایگانی می‌شود؛ سوابق هرگز حذف نمی‌شود.",
+            "deleted": "کاربر برای همیشه حذف می‌شود؛ سوابق و آمار حفظ می‌گردد.",
         }
         for key in catalog.ACCOUNT_STATUSES:
             frame = tk.Frame(body, bg=p["card"], padx=10, pady=7)
@@ -750,15 +808,20 @@ class NewUserDialog:
                 row=5, column=0, sticky="e", pady=(0, 2))
 
         # نقش نمایشی
-        self.role_var = tk.StringVar(value=user.get("role", "engineer"))
+        current_role = user.get("role", "engineer") or "engineer"
+        self.role_var = tk.StringVar(
+            value=_ROLE_FA.get(current_role, current_role))
         role_frame = tk.Frame(card, bg=self.palette["card"])
         role_frame.grid(row=6, column=0, columnspan=2, sticky="ew", pady=4)
         tk.Label(role_frame, text="نقش نمایشی", bg=self.palette["card"],
                  fg=self.palette["muted"], anchor="e",
                  font=fa(8, "semibold")).pack(side="right", padx=(0, 8))
-        role_values = ["engineer", "viewer"]
+        role_keys = ["engineer", "viewer"]
         if self.actor is None or perms_module.is_superadmin(self.actor):
-            role_values.append("admin")
+            role_keys.append("admin")
+        role_values = [_ROLE_FA.get(k, k) for k in role_keys]
+        if self.role_var.get() not in role_values:
+            role_values.append(self.role_var.get())
         self.role_combo = ttk.Combobox(
             role_frame, textvariable=self.role_var, state="readonly",
             values=role_values, width=16)
@@ -801,10 +864,14 @@ class NewUserDialog:
                  fg=p["muted"], anchor="e",
                  font=fa(8, "semibold")).pack(side="right", padx=(0, 8))
         current_status = user.get("account_status", "active") or "active"
-        self.status_var = tk.StringVar(value=current_status)
-        status_values = ["active", "disabled", "blocked"]
+        self.status_var = tk.StringVar(
+            value=_STATUS_LABELS.get(current_status, current_status))
+        status_keys = ["active", "disabled", "blocked"]
         if self.is_edit:
-            status_values.append("archived")
+            status_keys.append("archived")
+        status_values = [_STATUS_LABELS.get(k, k) for k in status_keys]
+        if self.status_var.get() not in status_values:
+            status_values.append(self.status_var.get())
         self.status_combo = ttk.Combobox(
             status_frame, textvariable=self.status_var, state="readonly",
             values=status_values, width=16)
@@ -949,9 +1016,11 @@ class NewUserDialog:
                         actor, username,
                         self.windows_var.get(), self.android_var.get(),
                         device_restriction=self.restriction_var.get())
-                if (fresh["account_status"] or "active") != self.status_var.get():
+                new_status = _STATUS_FA_REV.get(
+                    self.status_var.get(), self.status_var.get())
+                if (fresh["account_status"] or "active") != new_status:
                     users_module.set_account_status(
-                        actor, username, self.status_var.get())
+                        actor, username, new_status)
                 self._apply_avatar(username)
                 messagebox.showinfo("موفق", "حساب به‌روزرسانی شد.",
                                     parent=self.win)
@@ -965,13 +1034,15 @@ class NewUserDialog:
                 username=username,
                 password=password,
                 full_name=self.fullname_var.get().strip(),
-                role=self.role_var.get(),
+                role=_ROLE_FA_REV.get(
+                    self.role_var.get(), self.role_var.get()),
                 phone=self.phone_var.get().strip(),
                 job_title=self.job_var.get().strip(),
                 notes=notes,
                 platform_windows=self.windows_var.get(),
                 platform_android=self.android_var.get(),
-                account_status=self.status_var.get(),
+                account_status=_STATUS_FA_REV.get(
+                    self.status_var.get(), self.status_var.get()),
                 device_restriction=self.restriction_var.get(),
                 permissions_list=list(_BASE_NEW_USER_PERMISSIONS),
             )
@@ -1012,8 +1083,8 @@ class NewUserDialog:
         self.windows_var.set(True)
         self.android_var.set(True)
         self.restriction_var.set(False)
-        self.status_var.set("active")
-        self.role_var.set("engineer")
+        self.status_var.set(_STATUS_LABELS["active"])
+        self.role_var.set(_ROLE_FA["engineer"])
         try:
             self.username_entry.focus_set()
         except Exception:

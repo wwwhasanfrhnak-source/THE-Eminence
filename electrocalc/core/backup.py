@@ -47,10 +47,12 @@ def _write_tree(zf: zipfile.ZipFile, folder: Path, root: Path) -> None:
             zf.write(file_path, str(file_path.relative_to(root)))
 
 
-def create_backup(description=""):
-    """ساخت پشتیبان ZIP از دیتابیس، فایل‌های آپلودی و رسانه."""
-    security.require("backup.create")
-    dest = BACKUPS_DIR / f"backup_{_timestamp()}.zip"
+PENDING_RESTORE_NAME = "pending_restore.zip"
+
+
+def build_backup_zip(dest, description=""):
+    """ساخت فایل ZIP پشتیبان در مسیر دلخواه (بدون بررسی مجوز)."""
+    dest = Path(dest)
     fd, snapshot_name = tempfile.mkstemp(prefix=".snapshot_", suffix=".db",
                                          dir=str(BACKUPS_DIR))
     os.close(fd)
@@ -74,6 +76,14 @@ def create_backup(description=""):
                         json.dumps(metadata, ensure_ascii=False, indent=2))
     finally:
         snapshot.unlink(missing_ok=True)
+    return str(dest)
+
+
+def create_backup(description=""):
+    """ساخت پشتیبان ZIP از دیتابیس، فایل‌های آپلودی و رسانه."""
+    security.require("backup.create")
+    dest = BACKUPS_DIR / f"backup_{_timestamp()}.zip"
+    build_backup_zip(dest, description)
 
     log.info(f"پشتیبان ساخته شد: {dest}")
     security.audit("backup", "backup", dest.name,
@@ -122,16 +132,8 @@ def _is_safe_member(name: str) -> bool:
     return name.startswith(("uploads/", "media/", "assets/"))
 
 
-def restore_backup(backup_path, auto_backup=True):
-    """بازیابی از فایل پشتیبان با محافظت در برابر path traversal."""
-    security.require("backup.restore")
-    src = Path(backup_path)
-    if not src.exists():
-        raise ValueError("فایل پشتیبان پیدا نشد.")
-
-    if auto_backup:
-        create_backup(description="auto-backup قبل از بازیابی")
-
+def _extract_backup(src):
+    """استخراج دیتابیس و فایل‌ها از ZIP پشتیبان (بدون بررسی مجوز)."""
     data_root = PROJECT_DIR.resolve()
 
     with zipfile.ZipFile(src, "r") as zf:
@@ -180,9 +182,35 @@ def restore_backup(backup_path, auto_backup=True):
             with zf.open(name) as source, open(target, "wb") as output:
                 shutil.copyfileobj(source, output)
 
+
+def restore_backup(backup_path, auto_backup=True):
+    """بازیابی از فایل پشتیبان با محافظت در برابر path traversal."""
+    security.require("backup.restore")
+    src = Path(backup_path)
+    if not src.exists():
+        raise ValueError("فایل پشتیبان پیدا نشد.")
+
+    if auto_backup:
+        create_backup(description="auto-backup قبل از بازیابی")
+
+    _extract_backup(src)
+
     log.info(f"بازیابی انجام شد از: {src}")
     security.audit("restore", "backup", src.name,
                    f"بازیابی از پشتیبان {src.name}")
+    return True
+
+
+def apply_pending_restore():
+    """اعمال بازیابیِ در صف هنگام شروع برنامه (قبل از init_db)."""
+    src = data_dir() / PENDING_RESTORE_NAME
+    if not src.exists():
+        return False
+    try:
+        _extract_backup(src)
+    finally:
+        src.unlink(missing_ok=True)
+    log.info(f"بازیابی معوق انجام شد از: {src.name}")
     return True
 
 

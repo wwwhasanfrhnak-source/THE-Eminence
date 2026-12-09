@@ -135,6 +135,9 @@ PERMISSION_GROUPS = [
     ("calculators", "ماشین‌حساب‌ها", [
         ("calculators.view", "استفاده از ماشین‌حساب‌ها", "همه محاسبات مهندسی"),
     ]),
+    ("education", "آموزش", [
+        ("education.view", "مشاهده آموزش", "مطالب آموزشی مبانی برق"),
+    ]),
     ("performance", "عملکرد", [
         ("performance.view", "مشاهده عملکرد", ""),
         ("performance.view_all", "مشاهده عملکرد همه کاربران", "شامل نمودار و جدول همه مهندسان"),
@@ -240,6 +243,7 @@ TAB_PERMISSIONS = {
     "electrocalc.ui.tabs.settings_tab": "settings.view",
     "electrocalc.ui.tabs.payroll_tab": "payroll.view",
     "electrocalc.ui.tabs.tasks_tab": "tasks.view",
+    "electrocalc.ui.tabs.education_tab": "education.view",
 }
 
 # مجوزهای پیش‌فرض فقط برای مهاجرت کاربران فعلی و کاربران آزمایشی دیکشنری.
@@ -247,7 +251,7 @@ TAB_PERMISSIONS = {
 _VIEW_COMMON = (
     "home.view", "calendar.view", "projects.view", "reports.view",
     "timesheets.view", "materials.view", "finance.view", "files.view",
-    "requests.view", "calculators.view", "sync.view",
+    "requests.view", "calculators.view", "education.view", "sync.view",
     "settings.view", "settings.personal", "profile.view", "profile.edit",
     "notifications.view", "global_search.use", "app.login",
 )
@@ -269,10 +273,11 @@ SUPERADMIN_ONLY_PERMISSIONS = frozenset({
 
 PLATFORMS = ("windows", "android")
 PLATFORM_LABELS = {"windows": "ویندوز", "android": "اندروید"}
-ACCOUNT_STATUSES = ("active", "disabled", "blocked", "archived")
+ACCOUNT_STATUSES = ("active", "disabled", "blocked", "archived", "deleted")
 ACCOUNT_STATUS_LABELS = {
     "active": "فعال",
     "disabled": "غیرفعال",
     "blocked": "مسدود",
     "archived": "بایگانی",
+    "deleted": "حذف شده",
 }

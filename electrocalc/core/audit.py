@@ -42,6 +42,7 @@ ACTIONS = {
     "user_enable": "فعال کردن کاربر",
     "user_block": "مسدود کردن کاربر",
     "user_archive": "بایگانی کاربر",
+    "user_delete": "حذف کاربر",
     "profile_change": "تغییر مشخصات",
     "platform_change": "تغییر دسترسی پلتفرم",
     "permission_change": "تغییر مجوز",

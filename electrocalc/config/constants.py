@@ -3,7 +3,7 @@
 # ---------- اطلاعات برنامه ----------
 APP_NAME = "TheEminence"
 APP_TITLE = "THE Eminence — Professional Electrical Calculator"
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.2.0"
 
 # آدرس مانیفست به‌روزرسانی. می‌توان آن را با متغیر محیطی
 # ELECTROCALC_UPDATE_URL یا کلید app_settings با نام update_manifest_url

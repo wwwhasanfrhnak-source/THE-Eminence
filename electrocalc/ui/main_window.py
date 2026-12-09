@@ -104,7 +104,8 @@ class TouchScrollable:
 class SidebarButton(ctk.CTkFrame):
     """آیتم منوی کناری با گوشه‌های گرد و حالت فعال آبی روشن."""
 
-    def __init__(self, parent, icon, text, command, palette, collapsed=False):
+    def __init__(self, parent, icon, text, command, palette, collapsed=False,
+                 pinned=False, on_pin_toggle=None, on_context_menu=None):
         super().__init__(
             parent,
             fg_color="transparent",
@@ -119,6 +120,9 @@ class SidebarButton(ctk.CTkFrame):
         self.collapsed = collapsed
         self.icon = icon
         self.text = text
+        self.pinned = pinned
+        self.on_pin_toggle = on_pin_toggle
+        self.on_context_menu = on_context_menu
         family = palette.get("font_family", "Vazirmatn")
 
         self.indicator = ctk.CTkFrame(
@@ -145,6 +149,16 @@ class SidebarButton(ctk.CTkFrame):
         if not collapsed:
             self.label.pack(side="right", fill="x", expand=True, padx=(0, 2))
 
+        self.pin_btn = None
+        if not collapsed:
+            self.pin_btn = ctk.CTkLabel(
+                self, text="📌", width=18,
+                font=ui_font(C.FONT_FAMILY, 11, "regular"),
+                text_color=palette["accent"] if pinned else palette["muted"],
+                cursor="hand2",
+            )
+            self.pin_btn.pack(side="left", padx=(0, 8))
+
         self._press_pos = (0, 0)
         targets = [self, self.icon_label] + ([] if collapsed else [self.label])
         for widget in targets:
@@ -152,6 +166,31 @@ class SidebarButton(ctk.CTkFrame):
             widget.bind("<Leave>", self._leave)
             widget.bind("<ButtonPress-1>", self._on_press, add="+")
             widget.bind("<ButtonRelease-1>", self._click_release)
+            widget.bind("<Button-3>", self._on_context_menu)
+        if self.pin_btn is not None:
+            self.pin_btn.bind("<Button-1>", self._toggle_pin_click)
+            self.pin_btn.bind("<Button-3>", self._on_context_menu)
+
+    def _toggle_pin_click(self, _event=None):
+        if self.on_pin_toggle:
+            self.on_pin_toggle()
+
+    def _on_context_menu(self, event):
+        if self.on_context_menu:
+            self.on_context_menu(event)
+
+    def set_pinned(self, pinned):
+        self.pinned = pinned
+        if self.pin_btn is not None:
+            self.pin_btn.configure(
+                text_color=self.palette["accent"] if pinned
+                else self.palette["muted"])
+
+    def _refresh_pin_color(self):
+        if self.pin_btn is not None:
+            self.pin_btn.configure(
+                text_color=self.palette["accent"] if self.pinned
+                else self.palette["muted"])
 
     def _on_press(self, event):
         self._press_pos = (event.x_root, event.y_root)
@@ -225,6 +264,8 @@ class MainWindow(TouchScrollable):
         self._sidebar_collapsed = False
         self._sidebar_frame = None
         self._content_frame = None
+        self._pinned_tabs = self._load_pinned_tabs()
+        self._sidebar_item_modules = []
         self._bell_label = None
         self._bell_badge = None
         self._page_title_label = None
@@ -936,16 +977,111 @@ class MainWindow(TouchScrollable):
                 font=ui_font(C.FONT_FAMILY, 8, "semibold"),
             ).pack(fill="x", padx=12, pady=(2, 6))
 
+        self._pin_header = ctk.CTkLabel(
+            items_frame, text="📌 پین‌شده", fg_color="transparent",
+            text_color=p["accent"], anchor="e",
+            font=ui_font(C.FONT_FAMILY, 8, "semibold"),
+        )
+
         items = self._get_items()
-        self.sidebar_buttons = []
-        for idx, (icon, label, _, _) in enumerate(items):
-            btn = SidebarButton(
+        self._sidebar_item_modules = [it[2] for it in items]
+        self.sidebar_buttons = [None] * len(items)
+        for idx, (icon, label, module_path, _cls) in enumerate(items):
+            self.sidebar_buttons[idx] = SidebarButton(
                 items_frame, icon, label,
                 lambda i=idx: self._select_page(i),
                 self.palette, collapsed=collapsed,
+                pinned=module_path in self._pinned_tabs,
+                on_pin_toggle=lambda i=idx: self._toggle_pin(i),
+                on_context_menu=lambda e, i=idx: self._show_pin_menu(e, i),
             )
-            btn.pack(fill="x", pady=2)
-            self.sidebar_buttons.append(btn)
+        self._apply_sidebar_order()
+
+    # ── پین تب‌ها ──────────────────────────────────────────────
+
+    def _load_pinned_tabs(self):
+        try:
+            import json
+            from electrocalc.utils.paths import data_dir
+            f = data_dir() / "pinned_tabs.json"
+            if not f.exists():
+                return set()
+            data = json.loads(f.read_text("utf-8"))
+            uname = (self.current_user or {}).get("username", "")
+            return set(data.get(uname, []))
+        except Exception:
+            return set()
+
+    def _save_pinned_tabs(self):
+        try:
+            import json
+            from electrocalc.utils.paths import data_dir
+            f = data_dir() / "pinned_tabs.json"
+            data = {}
+            if f.exists():
+                try:
+                    data = json.loads(f.read_text("utf-8"))
+                except Exception:
+                    data = {}
+            uname = (self.current_user or {}).get("username", "")
+            data[uname] = sorted(self._pinned_tabs)
+            f.write_text(json.dumps(data, ensure_ascii=False, indent=2),
+                         "utf-8")
+        except Exception:
+            pass
+
+    def _apply_sidebar_order(self):
+        frame = getattr(self, "_sidebar_items_frame", None)
+        buttons = getattr(self, "sidebar_buttons", [])
+        if frame is None or not buttons:
+            return
+        modules = getattr(self, "_sidebar_item_modules", [])
+        pinned_idx = [i for i, m in enumerate(modules)
+                      if m in self._pinned_tabs]
+        pinned_set = set(pinned_idx)
+        rest_idx = [i for i in range(len(buttons)) if i not in pinned_set]
+
+        for b in buttons:
+            if b is not None:
+                b.pack_forget()
+        header = getattr(self, "_pin_header", None)
+        if header is not None:
+            header.pack_forget()
+
+        if pinned_idx and not self._sidebar_collapsed and header is not None:
+            header.pack(fill="x", padx=12, pady=(4, 2))
+        for i in pinned_idx + rest_idx:
+            b = buttons[i]
+            if b is not None:
+                b.pack(fill="x", pady=2)
+
+    def _toggle_pin(self, idx):
+        if idx < 0 or idx >= len(self._sidebar_item_modules):
+            return
+        mod = self._sidebar_item_modules[idx]
+        if mod in self._pinned_tabs:
+            self._pinned_tabs.discard(mod)
+        else:
+            self._pinned_tabs.add(mod)
+        self._save_pinned_tabs()
+        btn = self.sidebar_buttons[idx]
+        if btn is not None:
+            btn.set_pinned(mod in self._pinned_tabs)
+        self._apply_sidebar_order()
+
+    def _show_pin_menu(self, event, idx):
+        try:
+            if idx < 0 or idx >= len(self._sidebar_item_modules):
+                return
+            mod = self._sidebar_item_modules[idx]
+            pinned = mod in self._pinned_tabs
+            menu = tk.Menu(self.root, tearoff=0)
+            menu.add_command(
+                label="📌 حذف از پین" if pinned else "📌 پین کردن تب",
+                command=lambda: self._toggle_pin(idx))
+            menu.tk_popup(event.x_root, event.y_root)
+        except Exception:
+            pass
 
     # ── اسکرول سایدبار ─────────────────────────────────────────
 
@@ -1099,8 +1235,11 @@ class MainWindow(TouchScrollable):
             (icons["expenses"], "هزینه‌ها", "electrocalc.ui.tabs.expenses_tab", "ExpensesTab"),
             (icons["files"], "فایل‌ها", "electrocalc.ui.tabs.files_tab", "FilesTab"),
             (icons["approvals"], "درخواست مصالح", "electrocalc.ui.tabs.requests_tab", "RequestsTab"),
+            (icons["approvals"], "وظایف", "electrocalc.ui.tabs.tasks_tab", "TasksTab"),
+            (icons["messages"], "پیام‌ها", "electrocalc.ui.tabs.messages_tab", "MessagesTab"),
             (icons["ohm"], "ماشین حساب", "electrocalc.ui.tabs.calculator_tab", "CalculatorTab"),
             (icons["power"], "ماشین حساب مهندسی", "electrocalc.ui.tabs.scientific_tab", "ScientificTab"),
+            (icons["education"], "آموزش", "electrocalc.ui.tabs.education_tab", "EducationTab"),
             (icons["settings"], "همگام‌سازی", "electrocalc.ui.tabs.sync_tab", "SyncTab"),
         ]
 

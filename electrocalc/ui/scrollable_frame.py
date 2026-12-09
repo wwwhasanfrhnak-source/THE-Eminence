@@ -35,6 +35,8 @@ def _dispatch_wheel(event):
                 return
         except tk.TclError:
             return
+        if getattr(current, "_ec_wheel_consumer", False):
+            return
         if current in _FRAMES:
             current._on_mousewheel(event)
             return
@@ -89,6 +91,8 @@ class ScrollableFrame(ttk.Frame):
         self._scrollbar = None
         self._drag_data = {"y": 0, "x": 0, "scrolling": False}
         self._initial_view_done = False
+        self._pending_units = 0.0
+        self._scroll_flush_job = None
         self._install_dispatcher()
         self._build_scrollable()
         _FRAMES.add(self)
@@ -110,13 +114,57 @@ class ScrollableFrame(ttk.Frame):
     def _on_destroy(self, event):
         if event.widget is self:
             _FRAMES.discard(self)
+            self._cancel_scroll_flush()
+
+    def _queue_scroll_units(self, units):
+        """تجمیع واحدهای اسکرول و اعمال یک‌جا در هر پنجره زمانی.
+
+        رویدادهای چرخ ماوس/درگ در اسکرول تند بسیار پرحجم‌اند؛ اعمال هر
+        رویداد جداگانه باعث repaintهای پیاپی و به‌هم‌ریختگی موقت
+        می‌شد. اینجا دلتای رویدادها جمع و حداکثر هر ~۱۲ms یک‌بار اعمال
+        می‌شود — معادل یک repaint در هر فریم.
+        """
+        try:
+            self._pending_units += float(units)
+        except (TypeError, ValueError):
+            return
+        if self._scroll_flush_job is None:
+            try:
+                self._scroll_flush_job = self.after(12, self._flush_scroll)
+            except tk.TclError:
+                self._scroll_flush_job = None
+
+    def _flush_scroll(self):
+        self._scroll_flush_job = None
+        try:
+            total = self._pending_units
+            self._pending_units = 0.0
+            if not total or not self.winfo_exists():
+                return
+            step = int(round(total))
+            if step:
+                self.canvas.yview_scroll(step, "units")
+        except tk.TclError:
+            pass
+        except Exception:
+            pass
+
+    def _cancel_scroll_flush(self):
+        job = self._scroll_flush_job
+        self._scroll_flush_job = None
+        self._pending_units = 0.0
+        if job is not None:
+            try:
+                self.after_cancel(job)
+            except Exception:
+                pass
 
     def _build_scrollable(self):
         try:
             from electrocalc.config import constants as C
             page_bg = C.COLOR_BG
         except Exception:
-            page_bg = "#F4F1EA"
+            page_bg = "#F4F6FB"
         surface_bg = self._bg or page_bg
 
         container = tk.Frame(self, bg=surface_bg)
@@ -204,19 +252,7 @@ class ScrollableFrame(ttk.Frame):
                 delta = -120
 
             step_float = -1 * (delta / 120) * speed
-
-            if step_float >= 1:
-                step = int(step_float)
-            elif step_float <= -1:
-                step = int(step_float)
-            elif step_float > 0:
-                step = 1
-            elif step_float < 0:
-                step = -1
-            else:
-                return
-
-            self.canvas.yview_scroll(step, "units")
+            self._queue_scroll_units(step_float)
         except Exception:
             pass
 
@@ -246,11 +282,7 @@ class ScrollableFrame(ttk.Frame):
 
         try:
             speed = _current_speed
-            step_float = -1 * dy * speed * 0.5
-            step = int(step_float)
-            if step == 0:
-                return
-            self.canvas.yview_scroll(step, "units")
+            self._queue_scroll_units(-1 * dy * speed * 0.5)
         except Exception:
             pass
 

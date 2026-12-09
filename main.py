@@ -123,6 +123,93 @@ def _apply_pending_update_on_start():
             _log_error(type(e), e, e.__traceback__)
 
 
+def _apply_pending_restore_on_start():
+    """اعمال فایل اطلاعات واردشده از راه دور قبل از init_db."""
+    try:
+        from electrocalc.core import backup as backup_module
+        backup_module.apply_pending_restore()
+    except Exception as e:
+        _log_error(type(e), e, e.__traceback__)
+
+
+# ========================================================
+# Open mode (no login) — برای نسخه آزمایشی/کاربران جدید
+# ========================================================
+def _open_mode_enabled():
+    """حالت بدون ورود: فایل OPEN_MODE کنار برنامه یا متغیر محیطی."""
+    try:
+        from electrocalc.utils.paths import app_dir
+        if (app_dir() / "OPEN_MODE").is_file():
+            return True
+    except Exception:
+        pass
+    return os.environ.get("ELECTROCALC_OPEN_MODE", "").strip().lower() \
+        in ("1", "true", "yes")
+
+
+def _open_mode_login():
+    """ورود خودکار بدون رمز؛ کاربر محلی superadmin ساخته/به‌روز می‌شود."""
+    import secrets
+    from electrocalc.utils.paths import data_dir
+    from electrocalc.data.database import get_connection
+    from electrocalc.auth import sessions
+    from electrocalc.auth.users import hash_password
+
+    key_file = data_dir() / "open_mode.key"
+    try:
+        password = key_file.read_text(encoding="utf-8").strip()
+    except OSError:
+        password = ""
+    if len(password) < 8:
+        password = secrets.token_urlsafe(24)
+        try:
+            key_file.write_text(password, encoding="utf-8")
+        except OSError:
+            pass
+
+    now = datetime.now().isoformat()
+    conn = get_connection()
+    try:
+        exists = conn.execute(
+            "SELECT 1 FROM users WHERE username = 'local'").fetchone()
+        if exists:
+            conn.execute(
+                "UPDATE users SET password_hash = ?, active = 1, "
+                "account_status = 'active', is_superadmin = 1, "
+                "updated_at = ? WHERE username = 'local'",
+                (hash_password(password), now))
+        else:
+            conn.execute(
+                "INSERT INTO users (username, password_hash, full_name, "
+                "role, active, account_status, platform_windows, "
+                "platform_android, is_superadmin, permissions_version, "
+                "created_at, updated_at) "
+                "VALUES ('local', ?, 'کاربر محلی', 'admin', 1, 'active', "
+                "1, 1, 1, 1, ?, ?)",
+                (hash_password(password), now, now))
+        conn.commit()
+    finally:
+        conn.close()
+
+    try:
+        device_id = sessions.get_device_identity()
+    except Exception:
+        device_id = ""
+    result = sessions.start_login(
+        "local", password, platform="windows",
+        device_id=device_id, device_name="OpenMode",
+        ip_address="127.0.0.1",
+    )
+    if not result:
+        raise RuntimeError("ساخت نشست کاربر محلی ناموفق بود.")
+    user = dict(result["user"])
+    user["session_token"] = result["token"]
+    user["session_id"] = result["session_id"]
+    user["device_id"] = device_id
+    user["platform"] = "windows"
+    return user
+
+
 # ========================================================
 # Splash
 # ========================================================
@@ -210,6 +297,7 @@ def show_splash():
 # ========================================================
 def main():
     _apply_pending_update_on_start()
+    _apply_pending_restore_on_start()
 
     try:
         from electrocalc.ui.ctk_ui import register_bundled_fonts
@@ -236,6 +324,22 @@ def main():
     except Exception as e:
         _log_error(type(e), e, e.__traceback__)
         messagebox.showerror("خطا", f"بارگذاری:\n{e}")
+        return
+
+    # حالت بدون ورود: پرش مستقیم به پنجره اصلی با کاربر محلی
+    if _open_mode_enabled():
+        try:
+            user = _open_mode_login()
+        except Exception as e:
+            _log_error(type(e), e, e.__traceback__)
+            messagebox.showerror("خطا", f"ورود محلی:\n{e}")
+            return
+        try:
+            app = MainWindow(current_user=user)
+            app.run()
+        except Exception as e:
+            _log_error(type(e), e, e.__traceback__)
+            messagebox.showerror("خطا", f"اجرا:\n{e}")
         return
 
     while True:

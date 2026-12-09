@@ -161,6 +161,7 @@ class SegmentedControl(tk.Frame):
         self.value = value
         self.buttons = {}
         self._items = {}
+        self._ec_wheel_consumer = True
         self.family = family_of(palette)
 
         bg = palette.get("surface_alt", palette["bg"])

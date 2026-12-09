@@ -27,7 +27,9 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import Request, urlopen
 
+from electrocalc.config import constants as C
 from electrocalc.data.database import get_connection
+from electrocalc.utils.paths import data_dir, ensure_dir
 
 DISCOVERY_PORT = 50000
 HTTPS_PORT = 8443
@@ -43,6 +45,9 @@ MAX_BODY_SIZE = 8 * 1024 * 1024
 MAX_PENDING_CHALLENGES = 256
 PAIR_WINDOW_SECONDS = 60
 SESSION_SECONDS = 8 * 60 * 60
+INVITE_CODE_TTL = 15 * 60
+JOIN_REQUEST_TTL = 30 * 60
+INVITE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
 
 def _server_tls_context():
@@ -391,6 +396,20 @@ def _make_handler(service):
             self.end_headers()
             self.wfile.write(body)
 
+        def _send_file(self, path, content_type="application/octet-stream"):
+            try:
+                with open(path, "rb") as handle:
+                    body = handle.read()
+            except OSError:
+                self._send_json(500, {"error": "فایل در دسترس نیست."})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
         def _read_json(self):
             try:
                 length = int(self.headers.get("Content-Length", "0"))
@@ -435,6 +454,39 @@ def _make_handler(service):
                     "challenge": service.create_challenge(),
                     "device_id": service.device_id,
                 })
+                return
+            if route.path in ("/v1/join_status", "/v1/join_data"):
+                # بدون نشست کاربر — فقط request_id + status_token
+                query = parse_qs(route.query)
+                try:
+                    if route.path == "/v1/join_status":
+                        self._send_json(200, service.join_status(
+                            query.get("request_id", [""])[0],
+                            query.get("token", [""])[0],
+                        ))
+                    else:
+                        self._send_json(200, service.join_data(
+                            query.get("request_id", [""])[0],
+                            query.get("token", [""])[0],
+                        ))
+                except PermissionError as exc:
+                    self._send_json(403, {"error": str(exc)})
+                except ValueError as exc:
+                    self._send_json(400, {"error": str(exc)})
+                return
+            if route.path == "/v1/update":
+                identity = self._identity()
+                if identity is None:
+                    return
+                try:
+                    package = service.update_package(identity)
+                    self._send_file(package, "application/zip")
+                except PermissionError as exc:
+                    self._send_json(403, {"error": str(exc)})
+                except Exception:
+                    self._send_json(
+                        500, {"error": "ساخت بسته به‌روزرسانی ناموفق بود."}
+                    )
                 return
             if route.path in ("/v1/delta", "/v1/me", "/v1/summary"):
                 identity = self._identity()
@@ -494,6 +546,28 @@ def _make_handler(service):
                     service.logout_token(token)
                     self._send_json(200, {"ok": True})
                     return
+                if route.path == "/v1/join_request":
+                    self._send_json(
+                        200,
+                        service.join_request(
+                            payload, ip_address=self.client_address[0]
+                        ),
+                    )
+                    return
+                if route.path == "/v1/join_status":
+                    query = parse_qs(route.query)
+                    self._send_json(200, service.join_status(
+                        query.get("request_id", [""])[0],
+                        query.get("token", [""])[0],
+                    ))
+                    return
+                if route.path == "/v1/join_data":
+                    query = parse_qs(route.query)
+                    self._send_json(200, service.join_data(
+                        query.get("request_id", [""])[0],
+                        query.get("token", [""])[0],
+                    ))
+                    return
                 if route.path == "/v1/merge":
                     identity = self._identity()
                     if identity is None:
@@ -537,6 +611,8 @@ class LanSyncService:
         self._lock = threading.RLock()
         self._challenges = {}
         self._sessions = {}
+        self._invite_codes = {}
+        self._join_requests = {}
 
     @staticmethod
     def _new_pin():
@@ -561,6 +637,7 @@ class LanSyncService:
                 for item in self.interfaces
             ],
             "port": self.port,
+            "version": C.APP_VERSION,
         }
         if include_pin:
             info["pin"] = self.pin
@@ -702,6 +779,7 @@ class LanSyncService:
                     "device_id": self.device_id,
                     "hostname": self.hostname,
                     "port": self.port,
+                    "version": C.APP_VERSION,
                 }).encode("utf-8")
                 sock.sendto(response, address)
             except (OSError, ValueError):
@@ -769,6 +847,7 @@ class LanSyncService:
                         "port": port,
                         "ip": source_ip,
                         "ips": [source_ip],
+                        "version": str(peer.get("version") or ""),
                     }
                 else:
                     if source_ip not in existing["ips"]:
@@ -1334,6 +1413,293 @@ class LanSyncService:
         timestamp = _sync_snapshot_watermark(local_delta, remote_delta)
         self._save_last_sync(peer["device_id"], timestamp)
         return {"received": received_count, "sent": int(posted.get("merged", 0))}
+
+    def update_package(self, identity):
+        """مسیر بسته به‌روزرسانی این دستگاه برای همتا (نیازمند sync.manage)."""
+        from electrocalc.auth import permissions as perm_module
+
+        user = self._user_for(identity.get("username"))
+        if identity.get("kind") != "user" or user is None:
+            raise PermissionError("هویت درخواست مشخص نیست.")
+        if not perm_module.has_permission(user, "sync.manage"):
+            raise PermissionError("مجوز مدیریت همگام‌سازی را ندارید.")
+        from electrocalc.core import updater
+        return updater.build_update_package()
+
+    def fetch_update_from_peer(self, peer, token):
+        """دریافت بسته به‌روزرسانی از همتا و آماده‌سازی برای اجرای بعدی."""
+        from electrocalc.auth import security
+        from electrocalc.auth import permissions as perm_module
+
+        actor = security.require_actor()
+        if not perm_module.has_permission(actor, "sync.manage"):
+            raise PermissionError("مجوز مدیریت همگام‌سازی را ندارید.")
+        base_url = f"https://{peer['ip']}:{int(peer.get('port', HTTPS_PORT))}"
+        request = Request(
+            f"{base_url}/v1/update",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/zip",
+            },
+            method="GET",
+        )
+        updates_root = ensure_dir(data_dir() / "updates")
+        dest_dir = ensure_dir(updates_root / "downloads")
+        dest = dest_dir / f"peer-update-{self.device_id}.zip"
+        part = dest.with_name(dest.name + ".part")
+        max_bytes = 512 * 1024 * 1024
+        try:
+            with urlopen(
+                request, timeout=30, context=_client_tls_context()
+            ) as response, open(part, "wb") as handle:
+                total = 0
+                while True:
+                    chunk = response.read(1024 * 256)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise ValueError("بسته به‌روزرسانی بیش از حد مجاز است.")
+                    handle.write(chunk)
+            os.replace(part, dest)
+        except HTTPError as exc:
+            try:
+                error = json.loads(exc.read().decode("utf-8")).get(
+                    "error", str(exc))
+            except Exception:
+                error = str(exc)
+            raise ConnectionError(error) from exc
+        except (URLError, TimeoutError, OSError) as exc:
+            raise ConnectionError(
+                f"دریافت بسته به‌روزرسانی ناموفق بود: {exc}") from exc
+        finally:
+            part.unlink(missing_ok=True)
+
+        from electrocalc.core import updater
+        return updater.stage_update_package(str(dest))
+
+    # ==================== دعوت کاربر جدید (بدون اکانت) ====================
+
+    def create_invite_code(self):
+        """کد دعوت یک‌بارمصرف ۸ کاراکتری برای پیوستن دستگاه بدون اکانت."""
+        from electrocalc.auth import security
+        security.require("sync.manage")
+        code = "".join(
+            secrets.choice(INVITE_ALPHABET) for _ in range(8)
+        )
+        with self._lock:
+            now = time.monotonic()
+            self._invite_codes = {
+                k: v for k, v in self._invite_codes.items()
+                if v["expires"] > now
+            }
+            self._invite_codes[code] = {"expires": now + INVITE_CODE_TTL}
+        return {
+            "code": code,
+            "expires_in": INVITE_CODE_TTL,
+        }
+
+    def join_request(self, payload, ip_address=""):
+        """دستگاه جدید با کد دعوت درخواست پیوستن می‌فرستد (بدون اکانت)."""
+        if not isinstance(payload, dict):
+            raise ValueError("ساختار درخواست معتبر نیست.")
+        code = str(payload.get("invite_code") or "").strip().upper()
+        device_id = str(payload.get("device_id") or "").strip()[:128]
+        hostname = str(payload.get("hostname") or "").strip()[:128]
+        if not code or not device_id:
+            raise ValueError("کد دعوت و شناسه دستگاه الزامی است.")
+        with self._lock:
+            entry = self._invite_codes.pop(code, None)
+            if entry is None or entry["expires"] <= time.monotonic():
+                raise PermissionError("کد دعوت نامعتبر یا منقضی شده است.")
+            now = time.monotonic()
+            self._join_requests = {
+                k: v for k, v in self._join_requests.items()
+                if v["expires"] > now and v["status"] == "pending"
+            }
+            request_id = secrets.token_hex(16)
+            status_token = secrets.token_urlsafe(24)
+            self._join_requests[request_id] = {
+                "request_id": request_id,
+                "status_token": status_token,
+                "device_id": device_id,
+                "hostname": hostname or "دستگاه ناشناس",
+                "ip": str(ip_address or ""),
+                "status": "pending",
+                "username": None,
+                "expires": now + JOIN_REQUEST_TTL,
+                "created_at": _utc_now(),
+            }
+        return {
+            "request_id": request_id,
+            "status_token": status_token,
+            "status": "pending",
+        }
+
+    def _join_request_by_token(self, request_id, token):
+        req = self._join_requests.get(str(request_id or ""))
+        if (
+            req is None
+            or not token
+            or not hmac.compare_digest(req["status_token"], str(token))
+        ):
+            raise PermissionError("درخواست پیوستن یافت نشد.")
+        return req
+
+    def join_status(self, request_id, token):
+        req = self._join_request_by_token(request_id, token)
+        if req["expires"] <= time.monotonic():
+            return {"status": "expired"}
+        return {
+            "status": req["status"],
+            "username": req.get("username"),
+        }
+
+    def join_data(self, request_id, token):
+        """تحویل حساب کاربر تأییدشده به دستگاه جدید (فقط یک‌بار)."""
+        req = self._join_request_by_token(request_id, token)
+        if req["status"] != "approved" or not req.get("username"):
+            raise PermissionError("درخواست پیوستن هنوز تأیید نشده است.")
+        username = req["username"]
+        conn = get_connection()
+        try:
+            user = conn.execute(
+                "SELECT * FROM users WHERE username = ?", (username,)
+            ).fetchone()
+            if user is None:
+                raise ValueError("کاربر تأییدشده یافت نشد.")
+            perms = conn.execute(
+                "SELECT * FROM user_permissions WHERE username = ?",
+                (username,),
+            ).fetchall()
+            payload = {
+                "user": dict(user),
+                "permissions": [dict(r) for r in perms],
+                "generated_at": _utc_now(),
+            }
+        finally:
+            conn.close()
+        with self._lock:
+            self._join_requests.pop(req["request_id"], None)
+        return payload
+
+    def list_join_requests(self):
+        """درخواست‌های پیوستن در انتظار؛ فقط برای رابط مدیریت."""
+        from electrocalc.auth import security
+        security.require("sync.manage")
+        with self._lock:
+            now = time.monotonic()
+            self._join_requests = {
+                k: v for k, v in self._join_requests.items()
+                if v["expires"] > now
+            }
+            return [
+                {
+                    "request_id": v["request_id"],
+                    "hostname": v["hostname"],
+                    "ip": v["ip"],
+                    "device_id": v["device_id"],
+                    "status": v["status"],
+                    "username": v.get("username"),
+                    "created_at": v["created_at"],
+                }
+                for v in self._join_requests.values()
+            ]
+
+    def _find_join_request(self, request_id):
+        req = self._join_requests.get(str(request_id or ""))
+        if req is None or req["expires"] <= time.monotonic():
+            raise ValueError("درخواست پیوستن یافت نشد یا منقضی شده است.")
+        return req
+
+    def approve_join(self, request_id, username):
+        """تأیید پیوستن و تخصیص حساب کاربر موجود به دستگاه."""
+        from electrocalc.auth import security
+        from electrocalc.auth import users as users_module
+        actor = security.require_actor()
+        if not security.has("sync.manage"):
+            raise PermissionError("مجوز مدیریت همگام‌سازی را ندارید.")
+        req = self._find_join_request(request_id)
+        if req["status"] != "pending":
+            raise ValueError("این درخواست قبلاً پردازش شده است.")
+        username = str(username or "").strip()
+        user = users_module.get_user(username)
+        if not user or not users_module.active_status(user):
+            raise ValueError("کاربر انتخاب‌شده فعال نیست.")
+        req["status"] = "approved"
+        req["username"] = username
+        from electrocalc.core import audit as audit_module
+        audit_module.log_action(
+            actor["username"], "sync_join_approve", "device",
+            req["device_id"],
+            f"تأیید پیوستن {req['hostname']} با حساب {username}",
+            platform="lan_sync", status="success",
+        )
+        return {"status": "approved", "username": username}
+
+    def reject_join(self, request_id):
+        from electrocalc.auth import security
+        security.require("sync.manage")
+        req = self._find_join_request(request_id)
+        req["status"] = "rejected"
+        return {"status": "rejected"}
+
+    @staticmethod
+    def apply_join_data(payload):
+        """نوشتن کاربر و مجوزهای دریافتی در دیتابیس محلی دستگاه جدید."""
+        if not isinstance(payload, dict):
+            raise ValueError("داده دریافتی معتبر نیست.")
+        user = payload.get("user")
+        if not isinstance(user, dict) or not user.get("username"):
+            raise ValueError("حساب کاربری در پاسخ وجود ندارد.")
+        conn = get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            cursor = conn.cursor()
+            ucols = {
+                row[1] for row in cursor.execute("PRAGMA table_info(users)")
+            }
+            safe_user = {
+                k: v for k, v in user.items() if k in ucols
+            }
+            names = list(safe_user)
+            if "username" not in names or "password_hash" not in names:
+                raise ValueError("ساختار حساب کاربری ناقص است.")
+            cursor.execute(
+                f"INSERT OR REPLACE INTO users ({', '.join(names)}) "
+                f"VALUES ({', '.join('?' for _ in names)})",
+                [safe_user[n] for n in names],
+            )
+            username = safe_user["username"]
+            pcols = {
+                row[1]
+                for row in cursor.execute(
+                    "PRAGMA table_info(user_permissions)"
+                )
+            }
+            cursor.execute(
+                "DELETE FROM user_permissions WHERE username = ?",
+                (username,),
+            )
+            for perm in payload.get("permissions") or []:
+                if not isinstance(perm, dict):
+                    continue
+                row = {k: v for k, v in perm.items() if k in pcols}
+                if "username" not in row or "permission_key" not in row:
+                    continue
+                row["username"] = username
+                names = list(row)
+                cursor.execute(
+                    f"INSERT INTO user_permissions ({', '.join(names)}) "
+                    f"VALUES ({', '.join('?' for _ in names)})",
+                    [row[n] for n in names],
+                )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     @staticmethod
     def _request_json(method, url, payload=None, headers=None):

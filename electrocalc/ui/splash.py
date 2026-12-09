@@ -21,12 +21,12 @@ class SplashScreen:
         self.root.geometry(f"{w}x{h}+{x}+{y}")
 
         self.canvas = tk.Canvas(self.root, width=w, height=h,
-                                 highlightthickness=0, bg="#7c3aed")
+                                 highlightthickness=0, bg="#0B1326")
         self.canvas.pack(fill="both", expand=True)
 
         for i in range(h):
-            r1, g1, b1 = 124, 58, 237
-            r2, g2, b2 = 6, 182, 212
+            r1, g1, b1 = 11, 19, 38
+            r2, g2, b2 = 37, 99, 235
             ratio = i / h
             r = int(r1 + (r2 - r1) * ratio)
             g = int(g1 + (g2 - g1) * ratio)
@@ -62,9 +62,9 @@ class SplashScreen:
                                  font=en(11, "regular"))
 
         self.canvas.create_rectangle(80, 310, 420, 320,
-                                       fill="#4c1d95", outline="")
+                                       fill="#1B2A52", outline="")
         self.progress_bar = self.canvas.create_rectangle(
-            80, 310, 80, 320, fill="#10b981", outline="")
+            80, 310, 80, 320, fill="#06B6D4", outline="")
 
         self.loading_text = self.canvas.create_text(
             w // 2, 345, text="در حال بارگذاری...",

@@ -23,60 +23,60 @@ TOKENS = {
     "font_title": 20,
     "space_xs": 4,
     "space_sm": 8,
-    "space_md": 14,
-    "space_lg": 20,
-    "space_xl": 28,
-    "radius_sm": 8,
-    "radius_md": 12,
-    "radius_lg": 18,
+    "space_md": 16,
+    "space_lg": 24,
+    "space_xl": 32,
+    "radius_sm": 6,
+    "radius_md": 10,
+    "radius_lg": 12,
 }
 
 PREMIUM_PALETTES = {
     "light": {
-        "bg": "#F4F1EA", "sidebar": "#FBF9F4", "card": "#FFFDF9",
-        "surface_alt": "#EEE9DF", "border": "#E2DCD0",
-        "accent": "#1F5C55", "accent_soft": "#E2EFEA",
-        "accent_contrast": "#FFFFFF", "text": "#18211E",
-        "muted": "#747F79", "h_start": "#143D38", "h_end": "#2F6E66",
-        "secondary": "#2F6E66", "active_bg": "#E8F1ED",
-        "success": "#2E8068", "success_soft": "#E3F1EB",
-        "danger": "#B8574B", "danger_soft": "#F7E8E4",
-        "warning": "#B07C35", "warning_soft": "#F7EFDE",
-        "info": "#3E6D8C", "info_soft": "#E7EFF5",
-        "status_bar": "#FBF9F4",
-        "chart": ["#1F5C55", "#C7A15B", "#3E6D8C", "#2E8068",
-                  "#B46A55", "#7C8C68", "#8A6F9E", "#5C7C89"],
+        "bg": "#F4F6FB", "sidebar": "#FFFFFF", "card": "#FFFFFF",
+        "surface_alt": "#F2F4FC", "border": "#C3C6D7",
+        "accent": "#2563EB", "accent_soft": "#E8EEFE",
+        "accent_contrast": "#FFFFFF", "text": "#131B2E",
+        "muted": "#434655", "h_start": "#1D4ED8", "h_end": "#2563EB",
+        "secondary": "#00687A", "active_bg": "#E3EBFD",
+        "success": "#047857", "success_soft": "#D1FAE5",
+        "danger": "#BA1A1A", "danger_soft": "#FFDAD6",
+        "warning": "#9A3412", "warning_soft": "#FEF3C7",
+        "info": "#00687A", "info_soft": "#E0F7FA",
+        "status_bar": "#FFFFFF",
+        "chart": ["#2563EB", "#06B6D4", "#047857", "#F59E0B",
+                  "#BA1A1A", "#7C3AED", "#DB2777", "#0891B2"],
     },
     "dark": {
-        "bg": "#0F1513", "sidebar": "#141C19", "card": "#18211E",
-        "surface_alt": "#1E2925", "border": "#2A3833",
-        "accent": "#6FC2B2", "accent_soft": "#1D3330",
-        "accent_contrast": "#0B1512", "text": "#EDF4F0",
-        "muted": "#96A59E", "h_start": "#0F332D", "h_end": "#1F5C55",
-        "secondary": "#6FC2B2", "active_bg": "#22332E",
-        "success": "#63C7A8", "success_soft": "#1A302A",
-        "danger": "#E08074", "danger_soft": "#35211F",
-        "warning": "#D8AE6A", "warning_soft": "#332A1D",
-        "info": "#7EB3D4", "info_soft": "#1C2B33",
-        "status_bar": "#141C19",
-        "chart": ["#6FC2B2", "#D8B878", "#7EB3D4", "#63C7A8",
-                  "#E0907F", "#A9BE8C", "#B39DCF", "#8FB4BF"],
+        "bg": "#0B1326", "sidebar": "#060E20", "card": "#131B2E",
+        "surface_alt": "#171F33", "border": "#2C354D",
+        "accent": "#2563EB", "accent_soft": "#1E2C55",
+        "accent_contrast": "#FFFFFF", "text": "#DAE2FD",
+        "muted": "#8D90A0", "h_start": "#618BFF", "h_end": "#2563EB",
+        "secondary": "#155E75", "active_bg": "#22345C",
+        "success": "#34D399", "success_soft": "#064E3B",
+        "danger": "#DC2626", "danger_soft": "#3D0C10",
+        "warning": "#FBBF24", "warning_soft": "#3D2A10",
+        "info": "#4CD7F6", "info_soft": "#0C3542",
+        "status_bar": "#060E20",
+        "chart": ["#618BFF", "#4CD7F6", "#34D399", "#FBBF24",
+                  "#FF8A80", "#A78BFA", "#F472B6", "#2DD4BF"],
     },
     "windows11_light": {
-        "bg": "#F3F6FB", "sidebar": "#FFFFFF", "card": "#FFFFFF",
-        "border": "#E2E8F0", "accent": "#2563C7", "text": "#192536",
-        "muted": "#64748B", "h_start": "#2056A8", "h_end": "#1685BD",
-        "surface_alt": "#EDF2F8", "accent_soft": "#E8F0FC",
-        "accent_contrast": "#FFFFFF", "success": "#16865F",
-        "danger": "#C74A55", "warning": "#A9792E", "info": "#3B6E99",
+        "bg": "#F4F6FB", "sidebar": "#FFFFFF", "card": "#FFFFFF",
+        "border": "#C3C6D7", "accent": "#2563EB", "text": "#131B2E",
+        "muted": "#434655", "h_start": "#1D4ED8", "h_end": "#2563EB",
+        "surface_alt": "#F2F4FC", "accent_soft": "#E8EEFE",
+        "accent_contrast": "#FFFFFF", "success": "#047857",
+        "danger": "#BA1A1A", "warning": "#9A3412", "info": "#00687A",
     },
     "windows11_dark": {
-        "bg": "#1E1F22", "sidebar": "#2B2D31", "card": "#313338",
-        "border": "#3F4147", "accent": "#7FB2FF", "text": "#F2F3F5",
-        "muted": "#9CA3AF", "h_start": "#3D628F", "h_end": "#3B7999",
-        "surface_alt": "#383A40", "accent_soft": "#2D3C50",
-        "accent_contrast": "#0D1420", "success": "#63C7A8",
-        "danger": "#E08074", "warning": "#D8AE6A", "info": "#7EB3D4",
+        "bg": "#0B1326", "sidebar": "#060E20", "card": "#131B2E",
+        "border": "#2C354D", "accent": "#2563EB", "text": "#DAE2FD",
+        "muted": "#8D90A0", "h_start": "#618BFF", "h_end": "#2563EB",
+        "surface_alt": "#171F33", "accent_soft": "#1E2C55",
+        "accent_contrast": "#FFFFFF", "success": "#34D399",
+        "danger": "#DC2626", "warning": "#FBBF24", "info": "#4CD7F6",
     },
 }
 
@@ -493,17 +493,17 @@ PILL_COLORS = {
     "confirm": "#10B981",
     "save": "#10B981",
     "cancel": "#EF4444",
-    "add": "#3867E8",
-    "new": "#3867E8",
-    "primary": "#3867E8",
+    "add": "#2563EB",
+    "new": "#2563EB",
+    "primary": "#2563EB",
 }
 PILL_HOVER = {
     "confirm": "#0EA371",
     "save": "#0EA371",
     "cancel": "#DC2626",
-    "add": "#2F56D4",
-    "new": "#2F56D4",
-    "primary": "#2F56D4",
+    "add": "#1D4ED8",
+    "new": "#1D4ED8",
+    "primary": "#1D4ED8",
 }
 
 
@@ -1087,6 +1087,68 @@ class AnimatedButton(tk.Label):
 
         self.bind("<Button-1>", self._on_click)
         self.bind("<Destroy>", self._on_destroy, add="+")
+        self._setup_state_feedback()
+
+    def _hex_is_dark(self, value):
+        v = str(value or "").lstrip("#")
+        if len(v) == 3:
+            v = "".join(ch * 2 for ch in v)
+        if len(v) != 6:
+            return False
+        try:
+            r, g, b = (int(v[i:i + 2], 16) for i in (0, 2, 4))
+        except ValueError:
+            return False
+        return (0.299 * r + 0.587 * g + 0.114 * b) < 140
+
+    def _setup_state_feedback(self):
+        """پس‌زمینهٔ hover/press برای شبیه‌سازی state دکمه‌های tk.Button."""
+        try:
+            base = str(self.cget("bg") or "")
+        except tk.TclError:
+            return
+        if not base.startswith("#"):
+            return
+        self._base_bg = base
+        target = "#FFFFFF" if self._hex_is_dark(base) else "#000000"
+        self._hover_bg = _mix_hex(base, target, 0.14)
+        self._press_bg = _mix_hex(base, target, 0.26)
+        self._state_bg = base
+        self._pressed = False
+        self._hovered = False
+        self.bind("<Enter>", self._on_enter, add="+")
+        self.bind("<Leave>", self._on_leave, add="+")
+        self.bind("<ButtonPress-1>", self._on_press, add="+")
+        self.bind("<ButtonRelease-1>", self._on_release, add="+")
+
+    def _apply_state_bg(self):
+        if self._is_disabled():
+            return
+        bg = self._press_bg if self._pressed else (
+            self._hover_bg if self._hovered else self._base_bg)
+        try:
+            self.configure(bg=bg)
+        except tk.TclError:
+            pass
+
+    def _on_enter(self, _event=None):
+        self._hovered = True
+        self._apply_state_bg()
+
+    def _on_leave(self, _event=None):
+        self._hovered = False
+        self._pressed = False
+        self._apply_state_bg()
+
+    def _on_press(self, _event=None):
+        if self._is_disabled():
+            return
+        self._pressed = True
+        self._apply_state_bg()
+
+    def _on_release(self, _event=None):
+        self._pressed = False
+        self._apply_state_bg()
 
     def _is_disabled(self):
         try:
