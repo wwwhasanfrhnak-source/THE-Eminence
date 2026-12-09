@@ -65,6 +65,8 @@ class TimesheetTab(ScrollableFrame):
         bar.pack(fill="x", pady=(0, 15))
         if _can(self.app, "timesheets.create"):
             icon_button(bar, "add", self._new).pack(side="left")
+        if _can(self.app, "timesheets.edit"):
+            icon_button(bar, "edit", self._edit).pack(side="left", padx=8)
         if _can(self.app, "timesheets.delete"):
             icon_button(bar, "delete", self._delete).pack(side="left", padx=8)
         icon_button(bar, "refresh", self.refresh).pack(side="left")
@@ -85,7 +87,9 @@ class TimesheetTab(ScrollableFrame):
         username = None
         if not self._can_see_all() and self.app.current_user:
             username = self.app.current_user["username"]
+        self._rows = {}
         for t in mgmt.list_timesheets(username=username):
+            self._rows[t["id"]] = dict(t)
             self.tree.insert("", "end", values=(
                 t["id"], t["project_name"] or "-", t["work_date"] or "-",
                 t["start_time"] or "-", t["end_time"] or "-",
@@ -132,6 +136,49 @@ class TimesheetTab(ScrollableFrame):
             description=data.get("description", ""))
         self.refresh()
 
+    def _edit(self):
+        tid = self._selected_id()
+        if not tid:
+            return
+        row = self._rows.get(tid)
+        if not row:
+            return
+        SimpleFormDialog(
+            self.winfo_toplevel(),
+            title="ویرایش ساعت کار",
+            fields=[
+                ("project", "پروژه", "combo"),
+                ("work_date", "تاریخ", "date"),
+                ("start_time", "ساعت ورود (HH:MM)", "text"),
+                ("end_time", "ساعت خروج (HH:MM)", "text"),
+                ("hours", "مجموع ساعت", "text"),
+                ("description", "توضیحات", "memo"),
+            ],
+            preset={
+                "project": row.get("project_id"),
+                "work_date": row.get("work_date", ""),
+                "start_time": row.get("start_time", ""),
+                "end_time": row.get("end_time", ""),
+                "hours": row.get("hours", ""),
+                "description": row.get("description", ""),
+            },
+            icon="✏️",
+            on_save=lambda data, rid=tid: self._save_edit(data, rid))
+
+    def _save_edit(self, data, tid):
+        if not _can(self.app, "timesheets.edit"):
+            messagebox.showerror("دسترسی", "مجوز ویرایش ساعت کار را ندارید.")
+            return
+        mgmt.update_timesheet(
+            tid,
+            project_id=data.get("project"),
+            work_date=data.get("work_date", ""),
+            start_time=data.get("start_time", ""),
+            end_time=data.get("end_time", ""),
+            hours=_read_float(data.get("hours", "0"), "ساعت"),
+            description=data.get("description", ""))
+        self.refresh()
+
     def _delete(self):
         if not _can(self.app, "timesheets.delete"):
             messagebox.showerror("دسترسی", "مجوز حذف ساعت کار را ندارید.")
@@ -166,6 +213,8 @@ class MaterialsTab(ScrollableFrame):
         bar.pack(fill="x", pady=(0, 15))
         if _can(self.app, "materials.create"):
             icon_button(bar, "add", self._new).pack(side="left")
+        if _can(self.app, "materials.edit"):
+            icon_button(bar, "edit", self._edit).pack(side="left", padx=8)
         if _can(self.app, "materials.delete"):
             icon_button(bar, "delete", self._delete).pack(side="left", padx=8)
         icon_button(bar, "refresh", self.refresh).pack(side="left")
@@ -186,7 +235,9 @@ class MaterialsTab(ScrollableFrame):
         u = None
         if not self._can_see_all() and self.app.current_user:
             u = self.app.current_user["username"]
+        self._rows = {}
         for m in mgmt.list_materials(created_by=u):
+            self._rows[m["id"]] = dict(m)
             self.tree.insert("", "end", values=(
                 m["id"], m["project_name"] or "-", m["name"],
                 f"{m['quantity']:.2f}", m["unit"] or "-",
@@ -236,6 +287,52 @@ class MaterialsTab(ScrollableFrame):
             material_date=data.get("material_date", ""))
         self.refresh()
 
+    def _edit(self):
+        mid = self._selected_id()
+        if not mid:
+            return
+        row = self._rows.get(mid)
+        if not row:
+            return
+        SimpleFormDialog(
+            self.winfo_toplevel(),
+            title="ویرایش مصالح",
+            fields=[
+                ("project", "پروژه", "combo"),
+                ("name", "نام مصالح", "text"),
+                ("quantity", "تعداد", "text"),
+                ("unit", "واحد", "text"),
+                ("unit_price", "قیمت واحد", "text"),
+                ("material_date", "تاریخ", "date"),
+                ("description", "توضیحات", "memo"),
+            ],
+            preset={
+                "project": row.get("project_id"),
+                "name": row.get("name", ""),
+                "quantity": row.get("quantity", ""),
+                "unit": row.get("unit", ""),
+                "unit_price": row.get("unit_price", ""),
+                "material_date": row.get("material_date", ""),
+                "description": row.get("description", ""),
+            },
+            icon="✏️",
+            on_save=lambda data, rid=mid: self._save_edit(data, rid))
+
+    def _save_edit(self, data, mid):
+        if not _can(self.app, "materials.edit"):
+            messagebox.showerror("دسترسی", "مجوز ویرایش مصالح را ندارید.")
+            return
+        mgmt.update_material(
+            mid,
+            project_id=data.get("project"),
+            name=data.get("name", "").strip() or "?",
+            quantity=_read_float(data.get("quantity", "0"), "تعداد"),
+            unit=data.get("unit", ""),
+            unit_price=_read_float(data.get("unit_price", "0"), "قیمت"),
+            description=data.get("description", ""),
+            material_date=data.get("material_date", ""))
+        self.refresh()
+
     def _delete(self):
         if not _can(self.app, "materials.delete"):
             messagebox.showerror("دسترسی", "مجوز حذف مصالح را ندارید.")
@@ -270,6 +367,8 @@ class ExpensesTab(ScrollableFrame):
         bar.pack(fill="x", pady=(0, 15))
         if _can(self.app, "finance.expense.create"):
             icon_button(bar, "add", self._new).pack(side="left")
+        if _can(self.app, "finance.expense.edit"):
+            icon_button(bar, "edit", self._edit).pack(side="left", padx=8)
         if _can(self.app, "finance.expense.delete"):
             icon_button(bar, "delete", self._delete).pack(side="left", padx=8)
         icon_button(bar, "refresh", self.refresh).pack(side="left")
@@ -290,7 +389,9 @@ class ExpensesTab(ScrollableFrame):
         u = None
         if not self._can_see_all() and self.app.current_user:
             u = self.app.current_user["username"]
+        self._rows = {}
         for e in mgmt.list_expenses(created_by=u):
+            self._rows[e["id"]] = dict(e)
             self.tree.insert("", "end", values=(
                 e["id"], e["project_name"] or "-", e["title"],
                 money_text(e['amount']), e["category"] or "-",
@@ -338,6 +439,49 @@ class ExpensesTab(ScrollableFrame):
             expense_date=data.get("expense_date", ""))
         self.refresh()
 
+    def _edit(self):
+        eid = self._selected_id()
+        if not eid:
+            return
+        row = self._rows.get(eid)
+        if not row:
+            return
+        SimpleFormDialog(
+            self.winfo_toplevel(),
+            title="ویرایش هزینه",
+            fields=[
+                ("project", "پروژه", "combo"),
+                ("title", "عنوان", "text"),
+                ("amount", "مبلغ", "text"),
+                ("category", "دسته", "text"),
+                ("expense_date", "تاریخ", "date"),
+                ("description", "توضیحات", "memo"),
+            ],
+            preset={
+                "project": row.get("project_id"),
+                "title": row.get("title", ""),
+                "amount": row.get("amount", ""),
+                "category": row.get("category", ""),
+                "expense_date": row.get("expense_date", ""),
+                "description": row.get("description", ""),
+            },
+            icon="✏️",
+            on_save=lambda data, rid=eid: self._save_edit(data, rid))
+
+    def _save_edit(self, data, eid):
+        if not _can(self.app, "finance.expense.edit"):
+            messagebox.showerror("دسترسی", "مجوز ویرایش هزینه را ندارید.")
+            return
+        mgmt.update_expense(
+            eid,
+            project_id=data.get("project"),
+            title=data.get("title", "").strip() or "?",
+            amount=_read_float(data.get("amount", "0"), "مبلغ"),
+            category=data.get("category", ""),
+            description=data.get("description", ""),
+            expense_date=data.get("expense_date", ""))
+        self.refresh()
+
     def _delete(self):
         if not _can(self.app, "finance.expense.delete"):
             messagebox.showerror("دسترسی", "مجوز حذف هزینه‌ها را ندارید.")
@@ -374,8 +518,10 @@ class FilesTab(ScrollableFrame):
             icon_button(bar, "upload", self._upload).pack(side="left")
         if _can(self.app, "files.view"):
             icon_button(bar, "view", self._open).pack(side="left", padx=8)
+        if _can(self.app, "files.edit"):
+            icon_button(bar, "edit", self._edit).pack(side="left")
         if _can(self.app, "files.delete"):
-            icon_button(bar, "delete", self._delete).pack(side="left")
+            icon_button(bar, "delete", self._delete).pack(side="left", padx=8)
         icon_button(bar, "refresh", self.refresh).pack(side="left", padx=8)
 
         cols = ("id", "project", "title", "uploaded_by", "uploaded_at")
@@ -393,7 +539,9 @@ class FilesTab(ScrollableFrame):
         u = None
         if not self._can_see_all() and self.app.current_user:
             u = self.app.current_user["username"]
+        self._rows = {}
         for f in mgmt.list_files(uploaded_by=u):
+            self._rows[f["id"]] = dict(f)
             self.tree.insert("", "end", values=(
                 f["id"], f["project_name"] or "-", f["title"],
                 f["uploaded_by"] or "-",
@@ -439,6 +587,40 @@ class FilesTab(ScrollableFrame):
             title=data.get("title", "").strip() or "?",
             source_path=path,
             uploaded_by=u,
+            description=data.get("description", ""))
+        self.refresh()
+
+    def _edit(self):
+        if not _can(self.app, "files.edit"):
+            messagebox.showerror("دسترسی", "مجوز ویرایش فایل را ندارید.")
+            return
+        fid = self._selected_id()
+        if not fid:
+            return
+        row = self._rows.get(fid)
+        if not row:
+            return
+        SimpleFormDialog(
+            self.winfo_toplevel(),
+            title="ویرایش فایل",
+            fields=[
+                ("project", "پروژه", "combo"),
+                ("title", "عنوان فایل", "text"),
+                ("description", "توضیحات", "memo"),
+            ],
+            preset={
+                "project": row.get("project_id"),
+                "title": row.get("title", ""),
+                "description": row.get("description", ""),
+            },
+            icon="✏️",
+            on_save=lambda data, rid=fid: self._save_edit(data, rid))
+
+    def _save_edit(self, data, fid):
+        mgmt.update_file(
+            fid,
+            project_id=data.get("project"),
+            title=data.get("title", "").strip() or "?",
             description=data.get("description", ""))
         self.refresh()
 
@@ -711,10 +893,13 @@ class EducationTab(ScrollableFrame):
 class SimpleFormDialog:
     """پنجره فرم ساده برای ثبت اطلاعات."""
 
-    def __init__(self, parent, title, fields, defaults=None, on_save=None):
+    def __init__(self, parent, title, fields, defaults=None, on_save=None,
+                 preset=None, icon="➕"):
         self.on_save = on_save
         self.fields = fields
         self.defaults = defaults or {}
+        self.preset = preset or {}
+        self.icon = icon
         self.project_map = _projects_map()
         self.vars = {}
         self.widgets = {}
@@ -730,7 +915,7 @@ class SimpleFormDialog:
         harmonize_dialog(self.win)
 
     def _build_ui(self, title):
-        tk.Label(self.win, text=f"➕ {title}", font=C.FONT_TITLE,
+        tk.Label(self.win, text=f"{self.icon} {title}", font=C.FONT_TITLE,
                  bg=C.COLOR_BG, fg=C.COLOR_HEADER_BG).pack(pady=(20, 15))
 
         f = tk.Frame(self.win, bg=C.COLOR_BG)
@@ -745,16 +930,27 @@ class SimpleFormDialog:
                 display = list(self.project_map.keys())
                 combo = ttk.Combobox(f, textvariable=var, values=display,
                                       state="readonly", width=30)
+                preset_id = self.preset.get(key)
+                selected = 0
+                if preset_id is not None:
+                    for idx, disp in enumerate(display):
+                        if self.project_map[disp] == preset_id:
+                            selected = idx
+                            break
                 if display:
-                    combo.current(0)
+                    combo.current(selected)
                 combo.grid(row=i, column=1, pady=6, sticky="ew")
                 self.vars[key] = var
             elif kind == "memo":
                 txt = tk.Text(f, width=30, height=4, font=C.FONT_BODY)
+                initial = self.preset.get(key, self.defaults.get(key, ""))
+                if initial:
+                    txt.insert("1.0", str(initial))
                 txt.grid(row=i, column=1, pady=6, sticky="ew")
                 self.widgets[key] = txt
             else:
-                var = StringVar(value=self.defaults.get(key, ""))
+                value = self.preset.get(key, self.defaults.get(key, ""))
+                var = StringVar(value=str(value) if value is not None else "")
                 ttk.Entry(f, textvariable=var, width=30).grid(
                     row=i, column=1, pady=6, sticky="ew")
                 self.vars[key] = var

@@ -71,6 +71,31 @@ def list_timesheets(username=None, status=None):
     return list(rows)
 
 
+def update_timesheet(tid, project_id, work_date, start_time, end_time,
+                     hours, description=""):
+    security.require("timesheets.edit")
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT username FROM timesheets WHERE id = ?", (tid,))
+        row = cur.fetchone()
+        if not row:
+            raise ValueError("ساعت کار پیدا نشد.")
+        _own_name(row["username"], "timesheets.approve")
+        cur.execute("""
+            UPDATE timesheets
+            SET project_id = ?, work_date = ?, start_time = ?, end_time = ?,
+                hours = ?, description = ?
+            WHERE id = ?
+        """, (project_id, work_date, start_time, end_time,
+              hours, description, tid))
+        conn.commit()
+    finally:
+        conn.close()
+    security.audit("update", "timesheet", tid,
+                   f"ویرایش {hours} ساعت برای {row['username']}")
+
+
 def delete_timesheet(tid):
     security.require("timesheets.delete")
     conn = get_connection()
@@ -144,6 +169,32 @@ def list_materials(created_by=None, status=None):
     return list(rows)
 
 
+def update_material(mid, project_id, name, quantity, unit, unit_price,
+                    description="", material_date=""):
+    security.require("materials.edit")
+    total = quantity * unit_price
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT created_by FROM materials WHERE id = ?", (mid,))
+        row = cur.fetchone()
+        if not row:
+            raise ValueError("مصالح پیدا نشد.")
+        _own_name(row["created_by"], "materials.approve")
+        cur.execute("""
+            UPDATE materials
+            SET project_id = ?, name = ?, quantity = ?, unit = ?,
+                unit_price = ?, total_price = ?, description = ?,
+                material_date = ?
+            WHERE id = ?
+        """, (project_id, name, quantity, unit, unit_price, total,
+              description, material_date, mid))
+        conn.commit()
+    finally:
+        conn.close()
+    security.audit("update", "material", mid, f"ویرایش مصالح «{name}»")
+
+
 def delete_material(mid):
     security.require("materials.delete")
     conn = get_connection()
@@ -215,6 +266,31 @@ def list_expenses(created_by=None, status=None):
     rows = cur.fetchall()
     conn.close()
     return list(rows)
+
+
+def update_expense(eid, project_id, title, amount, category="",
+                   description="", expense_date=""):
+    security.require("finance.expense.edit")
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT created_by FROM expenses WHERE id = ?", (eid,))
+        row = cur.fetchone()
+        if not row:
+            raise ValueError("هزینه پیدا نشد.")
+        _own_name(row["created_by"], "finance.expense.edit")
+        cur.execute("""
+            UPDATE expenses
+            SET project_id = ?, title = ?, amount = ?, category = ?,
+                description = ?, expense_date = ?
+            WHERE id = ?
+        """, (project_id, title, amount, category, description,
+              expense_date, eid))
+        conn.commit()
+    finally:
+        conn.close()
+    security.audit("update", "expense", eid,
+                   f"ویرایش هزینه «{title}» به مبلغ {amount}")
 
 
 def delete_expense(eid):
@@ -292,6 +368,33 @@ def delete_file(fid):
     conn.commit()
     conn.close()
     security.audit("delete", "file", fid, "حذف فایل")
+
+
+def update_file(fid, project_id=None, title=None, description=None):
+    """ویرایش اطلاعات فایل (بدون تغییر مسیر فایل)."""
+    security.require("files.edit")
+    cur = get_connection().cursor()
+    try:
+        sets = []
+        params = []
+        if project_id is not None:
+            sets.append("project_id = ?")
+            params.append(project_id if project_id else None)
+        if title is not None:
+            sets.append("title = ?")
+            params.append(title.strip())
+        if description is not None:
+            sets.append("description = ?")
+            params.append(description.strip())
+        if not sets:
+            return
+        params.append(fid)
+        cur.execute(
+            f"UPDATE files SET {', '.join(sets)} WHERE id = ?", params)
+        cur.connection.commit()
+    finally:
+        cur.close()
+    security.audit("update", "file", fid, "ویرایش اطلاعات فایل")
 
 
 # ==================== پیام‌ها ====================

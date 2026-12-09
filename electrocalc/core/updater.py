@@ -831,6 +831,102 @@ def _apply_exe_update(pending, updates_root):
     os._exit(0)
 
 
+def build_update_package(dest_dir=None):
+    """ساخت بسته به‌روزرسانی (EXE + manifest) برای ارسال به دستگاه دیگر."""
+    if not is_frozen():
+        raise UpdateError(
+            "بسته به‌روزرسانی فقط در نسخه اجرایی (EXE) ساخته می‌شود."
+        )
+    version = str(C.APP_VERSION)
+    exe_path = Path(sys.executable)
+    if not exe_path.exists():
+        raise UpdateError("فایل اجرایی پیدا نشد.")
+    checksum = _sha256_file(exe_path)
+    from electrocalc.config import release_notes
+    notes = release_notes.current_notes()
+    manifest = {
+        "version": version,
+        "sha256": checksum,
+        "asset_type": "exe",
+        "notes": "\n".join(notes) if notes else "",
+        "created_at": _utc_now(),
+    }
+    dest_dir = ensure_dir(
+        dest_dir or (data_dir() / "updates" / "packages")
+    )
+    out = Path(dest_dir) / f"ElectroCalc-update-{_safe_version(version)}.zip"
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.write(exe_path, "ElectroCalc.exe")
+        zf.writestr(
+            "manifest.json",
+            json.dumps(manifest, ensure_ascii=False, indent=2),
+        )
+    return str(out)
+
+
+def stage_update_package(archive_path):
+    """اعتبارسنجی و آماده‌سازی بسته دریافتی از همتا یا فایل برای اجرای بعدی."""
+    if not is_frozen():
+        raise UpdateError("اعمال بسته EXE فقط در نسخه اجرایی ممکن است.")
+    src = Path(archive_path)
+    if not src.exists():
+        raise ValueError("فایل به‌روزرسانی پیدا نشد.")
+    try:
+        with zipfile.ZipFile(src) as zf:
+            names = [n for n in zf.namelist() if not n.endswith("/")]
+            if "manifest.json" not in names:
+                raise UpdateError("بسته به‌روزرسانی فاقد manifest است.")
+            manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+            if not isinstance(manifest, dict):
+                raise UpdateError("مانیفست بسته به‌روزرسانی معتبر نیست.")
+            exe_names = [n for n in names if n.lower().endswith(".exe")]
+            if len(exe_names) != 1:
+                raise UpdateError(
+                    "بسته به‌روزرسانی باید دقیقاً یک فایل EXE داشته باشد."
+                )
+            parts = _safe_zip_parts(exe_names[0])
+            if parts is None or len(parts) != 1:
+                raise UpdateError("مسیر EXE داخل بسته نامعتبر است.")
+            exe_bytes = zf.read(exe_names[0])
+    except zipfile.BadZipFile as exc:
+        raise UpdateError("فایل به‌روزرسانی ZIP معتبر نیست.") from exc
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise UpdateError("مانیفست بسته به‌روزرسانی معتبر نیست.") from exc
+
+    version = str(manifest.get("version") or "").strip()
+    version = version[1:] if version[:1] in ("v", "V") else version
+    checksum = str(manifest.get("sha256") or "").strip().lower()
+    if not version or not re.fullmatch(r"[0-9a-f]{64}", checksum):
+        raise UpdateError("مانیفست بسته به‌روزرسانی ناقص است.")
+    if not _is_newer(version, C.APP_VERSION):
+        raise UpdateError(
+            f"نسخه بسته ({version}) جدیدتر از نسخه فعلی نیست."
+        )
+    if hashlib.sha256(exe_bytes).hexdigest() != checksum:
+        raise UpdateError("SHA-256 فایل EXE با مانیفست مطابقت ندارد.")
+
+    updates_root = ensure_dir(data_dir() / "updates")
+    safe_version = _safe_version(version)
+    staging_dir = ensure_dir(updates_root / "staging" / safe_version)
+    shutil.rmtree(staging_dir, ignore_errors=True)
+    ensure_dir(staging_dir)
+    exe_path = staging_dir / "ElectroCalc.exe"
+    exe_path.write_bytes(exe_bytes)
+    pending = {
+        "version": version,
+        "sha256": checksum,
+        "mode": "exe",
+        "staged_dir": str(staging_dir),
+        "files": [],
+        "exe_path": str(exe_path),
+        "asset_name": "ElectroCalc.exe",
+        "notes": str(manifest.get("notes") or ""),
+        "created_at": _utc_now(),
+    }
+    _write_json_atomic(updates_root / "pending_update.json", pending)
+    return pending
+
+
 def apply_pending_update():
     """اعمال امن به‌روزرسانی آماده‌شده؛ فقط یک‌بار در شروع برنامه."""
     pending = _read_pending()

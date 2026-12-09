@@ -4,8 +4,9 @@ import os
 import queue
 import threading
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
+from electrocalc.config import constants as C
 from electrocalc.core import lan_sync
 from electrocalc.core.lan_sync import LanSyncService
 from electrocalc.ui.design_system import (
@@ -87,7 +88,8 @@ class SyncTab(tk.Frame):
         )
         self.pin_label.pack(side="right", padx=(0, 12))
         self.port_label = tk.Label(
-            local_row, text="درگاه: —", bg=p["card"], fg=p["muted"],
+            local_row, text=f"درگاه: —    •    نسخه: {C.APP_VERSION}",
+            bg=p["card"], fg=p["muted"],
             font=(TOKENS["font_family"], 8),
         )
         self.port_label.pack(side="left", padx=(8, 0))
@@ -148,7 +150,7 @@ class SyncTab(tk.Frame):
         )
         self.scan_button.pack(side="right")
         tk.Label(
-            discovery_top, text="IP  ·  نام دستگاه  ·  شناسه",
+            discovery_top, text="IP  ·  نام دستگاه  ·  شناسه  ·  نسخه",
             bg=p["card"], fg=p["muted"],
             font=(TOKENS["font_family"], 9), anchor="e",
         ).pack(side="left", padx=8)
@@ -174,7 +176,7 @@ class SyncTab(tk.Frame):
         tree_frame.pack(fill="x")
         self.peer_tree = ttk.Treeview(
             tree_frame,
-            columns=("ip", "hostname", "device_id"),
+            columns=("ip", "hostname", "device_id", "version"),
             show="headings",
             height=5,
             selectmode="browse",
@@ -183,9 +185,11 @@ class SyncTab(tk.Frame):
         self.peer_tree.heading("ip", text="IP")
         self.peer_tree.heading("hostname", text="نام دستگاه")
         self.peer_tree.heading("device_id", text="شناسه دستگاه")
-        self.peer_tree.column("ip", width=140, anchor="center")
-        self.peer_tree.column("hostname", width=190, anchor="center")
-        self.peer_tree.column("device_id", width=260, anchor="center")
+        self.peer_tree.heading("version", text="نسخه")
+        self.peer_tree.column("ip", width=130, anchor="center")
+        self.peer_tree.column("hostname", width=170, anchor="center")
+        self.peer_tree.column("device_id", width=240, anchor="center")
+        self.peer_tree.column("version", width=70, anchor="center")
         tree_scroll = ttk.Scrollbar(
             tree_frame, orient="vertical", command=self.peer_tree.yview,
         )
@@ -234,6 +238,71 @@ class SyncTab(tk.Frame):
         )
         self.connection_status.pack(fill="x", pady=(8, 0))
 
+        # ==================== کارت تبادل اطلاعات با فایل ====================
+        file_body = self._make_card(body, "تبادل اطلاعات با فایل (راه دور)", "📦")
+        tk.Label(
+            file_body,
+            text=(
+                "برای دستگاهی که روی شبکه نیست، کل اطلاعات (پروژه‌ها، "
+                "کاربران، گزارش‌ها و…) را در یک فایل رمزشده بفرستید. "
+                "ورود فایل، اطلاعات فعلی دستگاه را جایگزین می‌کند."
+            ),
+            bg=p["card"], fg=p["muted"],
+            font=(TOKENS["font_family"], 9), anchor="e",
+            justify="right", wraplength=760,
+        ).pack(fill="x", pady=(0, 8))
+        file_row = tk.Frame(file_body, bg=p["card"])
+        file_row.pack(fill="x")
+        AnimatedButton(
+            file_row, ACTION_ICONS["download"], text="ورود اطلاعات از فایل",
+            command=self._import_data_file,
+            bg=p["success"], fg="#FFFFFF", padx=12, pady=6,
+            font=(TOKENS["font_family"], 9, "bold"),
+        ).pack(side="right", padx=(6, 0))
+        AnimatedButton(
+            file_row, ACTION_ICONS["upload"], text="ساخت فایل اطلاعات",
+            command=self._export_data_file,
+            bg=p["accent"], fg="#FFFFFF", padx=12, pady=6,
+            font=(TOKENS["font_family"], 9, "bold"),
+        ).pack(side="right")
+
+        update_row = tk.Frame(file_body, bg=p["card"])
+        update_row.pack(fill="x", pady=(8, 0))
+        AnimatedButton(
+            update_row, ACTION_ICONS["download"], text="ورود فایل به‌روزرسانی",
+            command=self._import_update_file,
+            bg=p["success"], fg="#FFFFFF", padx=12, pady=6,
+            font=(TOKENS["font_family"], 9, "bold"),
+        ).pack(side="right", padx=(6, 0))
+        AnimatedButton(
+            update_row, ACTION_ICONS["upload"], text="ساخت فایل به‌روزرسانی",
+            command=self._export_update_file,
+            bg=p["accent"], fg="#FFFFFF", padx=12, pady=6,
+            font=(TOKENS["font_family"], 9, "bold"),
+        ).pack(side="right")
+        tk.Label(
+            file_body,
+            text=(
+                "فایل به‌روزرسانی شامل نسخه جدید برنامه است و در اجرای "
+                "بعدی خودکار جایگزین می‌شود."
+            ),
+            bg=p["card"], fg=p["muted"],
+            font=(TOKENS["font_family"], 8), anchor="e",
+        ).pack(fill="x", pady=(4, 0))
+        self.update_pending_label = tk.Label(
+            file_body, text="", bg=p["card"], fg=p["success"],
+            font=(TOKENS["font_family"], 9, "bold"), anchor="e",
+        )
+        self.update_pending_label.pack(fill="x", pady=(4, 0))
+        self._refresh_update_pending()
+        notes_link = tk.Label(
+            file_body, text="📋  تغییرات نسخه فعلی",
+            bg=p["card"], fg=p["accent"], cursor="hand2",
+            font=(TOKENS["font_family"], 8, "bold"), anchor="e",
+        )
+        notes_link.pack(fill="x", pady=(2, 0))
+        notes_link.bind("<Button-1>", lambda _e: self._show_release_notes())
+
         # ==================== کارت تبادل اطلاعات ====================
         sync_body = self._make_card(body, "تبادل اطلاعات", "⇅")
         send_row = tk.Frame(sync_body, bg=p["card"])
@@ -256,6 +325,24 @@ class SyncTab(tk.Frame):
             font=(TOKENS["font_family"], 9, "bold"),
         )
         self.send_button.pack(side="right")
+
+        update_row = tk.Frame(sync_body, bg=p["card"])
+        update_row.pack(fill="x", pady=(0, 9))
+        self.update_button = AnimatedButton(
+            update_row, ACTION_ICONS["download"],
+            text="⬇  دریافت به‌روزرسانی از دستگاه جفت‌شده",
+            command=self._fetch_peer_update,
+            bg=p["warning"] if "warning" in p else p["accent"],
+            fg="#FFFFFF", padx=12, pady=6,
+            font=(TOKENS["font_family"], 9, "bold"),
+        )
+        self.update_button.pack(side="right")
+        tk.Label(
+            update_row,
+            text="اگر نسخه دستگاه دیگر جدیدتر باشد، برنامه آن را دانلود و آماده می‌کند.",
+            bg=p["card"], fg=p["muted"],
+            font=(TOKENS["font_family"], 8), anchor="e",
+        ).pack(side="right", padx=10)
 
         # توضیحات
         tk.Label(
@@ -446,6 +533,234 @@ class SyncTab(tk.Frame):
                 fg=self.palette["text"],
             )
 
+    # ==================== تبادل اطلاعات با فایل ====================
+
+    def _export_data_file(self):
+        from electrocalc.auth import security
+        try:
+            security.require("backup.create")
+        except Exception:
+            messagebox.showwarning(
+                "مجوز لازم", "مجوز ساخت پشتیبان را ندارید.", parent=self)
+            return
+        path = filedialog.asksaveasfilename(
+            parent=self, title="محل ذخیره فایل اطلاعات",
+            defaultextension=".ecdata",
+            initialfile="electrocalc_data.ecdata",
+            filetypes=[("فایل اطلاعات ElectroCalc", "*.ecdata"),
+                       ("همه فایل‌ها", "*.*")],
+        )
+        if not path:
+            return
+        passphrase = simpledialog.askstring(
+            "گذرواژه فایل",
+            "یک گذرواژه برای رمزنگاری فایل اطلاعات انتخاب کنید\n"
+            "(حداقل ۶ کاراکتر — آن را جداگانه به دریافت‌کننده بدهید):",
+            show="*", parent=self)
+        if not passphrase:
+            return
+        confirm = simpledialog.askstring(
+            "تأیید گذرواژه", "گذرواژه را دوباره وارد کنید:",
+            show="*", parent=self)
+        if confirm != passphrase:
+            messagebox.showerror("خطا", "گذرواژه‌ها یکسان نیستند.",
+                                 parent=self)
+            return
+        try:
+            from electrocalc.core import data_transfer
+            data_transfer.export_data(path, passphrase)
+        except Exception as exc:
+            messagebox.showerror("ساخت فایل اطلاعات", str(exc), parent=self)
+            return
+        messagebox.showinfo(
+            "ساخت فایل اطلاعات",
+            f"فایل اطلاعات ساخته شد:\n{path}\n\n"
+            "این فایل را برای کاربر بفرستید و گذرواژه فایل را جداگانه "
+            "اطلاع دهید.",
+            parent=self)
+
+    def _import_data_file(self):
+        from electrocalc.auth import security
+        try:
+            security.require("backup.restore")
+        except Exception:
+            messagebox.showwarning(
+                "مجوز لازم", "مجوز بازیابی پشتیبان را ندارید.", parent=self)
+            return
+        path = filedialog.askopenfilename(
+            parent=self, title="انتخاب فایل اطلاعات",
+            filetypes=[("فایل اطلاعات ElectroCalc", "*.ecdata"),
+                       ("همه فایل‌ها", "*.*")],
+        )
+        if not path:
+            return
+        passphrase = simpledialog.askstring(
+            "گذرواژه فایل",
+            "گذرواژه‌ای که فرستنده برای فایل تعیین کرده را وارد کنید:",
+            show="*", parent=self)
+        if not passphrase:
+            return
+        if not messagebox.askyesno(
+                "هشدار جایگزینی",
+                "تمام اطلاعات فعلی این دستگاه با اطلاعات داخل فایل "
+                "جایگزین می‌شود.\n\n"
+                "اطلاعات فقط پس از بسته و باز شدن دوباره برنامه اعمال "
+                "می‌شود.\n\nادامه می‌دهید؟",
+                parent=self):
+            return
+        try:
+            from electrocalc.core import data_transfer
+            data_transfer.import_data(path, passphrase)
+        except Exception as exc:
+            messagebox.showerror("ورود فایل اطلاعات", str(exc), parent=self)
+            return
+        messagebox.showinfo(
+            "ورود فایل اطلاعات",
+            "فایل اطلاعات دریافت شد.\n\n"
+            "برای اعمال، برنامه را کاملاً ببندید و دوباره اجرا کنید.",
+            parent=self)
+
+    # ==================== به‌روزرسانی برنامه ====================
+
+    def _refresh_update_pending(self):
+        try:
+            from electrocalc.core import updater
+            if updater.has_pending_update():
+                pending = updater._read_pending() or {}
+                version = pending.get("version", "؟")
+                self.update_pending_label.config(
+                    text=(f"✅ به‌روزرسانی به نسخه {version} آماده است — "
+                          "با بستن و باز کردن دوباره برنامه اعمال می‌شود."))
+                return
+        except Exception:
+            pass
+        self.update_pending_label.config(text="")
+
+    def _show_release_notes(self):
+        from electrocalc.config import release_notes
+        win = tk.Toplevel(self)
+        win.title(f"تغییرات نسخه {C.APP_VERSION}")
+        win.transient(self.winfo_toplevel())
+        win.grab_set()
+        p = self.palette
+        tk.Label(
+            win, text=release_notes.format_notes(C.APP_VERSION),
+            bg=p["card"], fg=p["text"], justify="right", anchor="e",
+            font=(TOKENS["font_family"], 10), padx=18, pady=16,
+        ).pack(fill="both", expand=True)
+        tk.Button(
+            win, text="بستن", command=win.destroy,
+            bg=p["accent"], fg="#FFFFFF", relief="flat", bd=0,
+            cursor="hand2", font=(TOKENS["font_family"], 9, "bold"),
+            padx=18, pady=6,
+        ).pack(pady=(0, 14))
+        win.update_idletasks()
+        w = min(520, win.winfo_screenwidth() - 80)
+        h = min(420, win.winfo_screenheight() - 80)
+        win.geometry(f"{w}x{h}")
+
+    def _export_update_file(self):
+        try:
+            from electrocalc.auth import security
+            security.require("sync.manage")
+        except Exception:
+            messagebox.showwarning(
+                "مجوز لازم", "مجوز مدیریت همگام‌سازی را ندارید.",
+                parent=self)
+            return
+        from tkinter import filedialog
+        import shutil
+        try:
+            from electrocalc.core import updater
+            built = updater.build_update_package()
+        except Exception as exc:
+            messagebox.showerror("ساخت فایل به‌روزرسانی", str(exc),
+                                 parent=self)
+            return
+        path = filedialog.asksaveasfilename(
+            parent=self, title="محل ذخیره فایل به‌روزرسانی",
+            defaultextension=".zip",
+            initialfile=f"ElectroCalc-update-{C.APP_VERSION}.zip",
+            filetypes=[("بسته به‌روزرسانی", "*.zip"),
+                       ("همه فایل‌ها", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            shutil.copy2(built, path)
+        except OSError as exc:
+            messagebox.showerror("خطا", str(exc), parent=self)
+            return
+        messagebox.showinfo(
+            "ساخت فایل به‌روزرسانی",
+            f"فایل به‌روزرسانی نسخه {C.APP_VERSION} ساخته شد:\n{path}\n\n"
+            "این فایل را برای دستگاه دیگر بفرستید؛ آن‌ها از کارت «تبادل "
+            "اطلاعات با فایل» گزینه «ورود فایل به‌روزرسانی» را می‌زنند.",
+            parent=self)
+
+    def _import_update_file(self):
+        try:
+            from electrocalc.auth import security
+            security.require("sync.manage")
+        except Exception:
+            messagebox.showwarning(
+                "مجوز لازم", "مجوز مدیریت همگام‌سازی را ندارید.",
+                parent=self)
+            return
+        path = filedialog.askopenfilename(
+            parent=self, title="انتخاب فایل به‌روزرسانی",
+            filetypes=[("بسته به‌روزرسانی", "*.zip"),
+                       ("همه فایل‌ها", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            from electrocalc.core import updater
+            pending = updater.stage_update_package(path)
+        except Exception as exc:
+            messagebox.showerror("ورود فایل به‌روزرسانی", str(exc),
+                                 parent=self)
+            return
+        notes = str(pending.get("notes") or "").strip()
+        detail = (
+            f"به‌روزرسانی به نسخه {pending['version']} آماده شد.\n\n"
+            "برای اعمال، برنامه را ببندید و دوباره اجرا کنید."
+        )
+        if notes:
+            detail += f"\n\nتغییرات این نسخه:\n{notes}"
+        messagebox.showinfo("ورود فایل به‌روزرسانی", detail, parent=self)
+        self._refresh_update_pending()
+
+    def _fetch_peer_update(self):
+        peer = self._paired_peer
+        if peer is None:
+            messagebox.showwarning(
+                "دستگاه انتخاب نشده",
+                "ابتدا با PIN به دستگاه موردنظر جفت‌سازی کنید.",
+                parent=self)
+            return
+        peer_version = str(peer.get("version") or "")
+        if peer_version:
+            from electrocalc.core import updater
+            if not updater._is_newer(peer_version, C.APP_VERSION):
+                messagebox.showinfo(
+                    "به‌روزرسانی",
+                    f"نسخه دستگاه دیگر ({peer_version}) جدیدتر از نسخه "
+                    f"فعلی ({C.APP_VERSION}) نیست.",
+                    parent=self)
+                return
+        if not self._pair_token:
+            messagebox.showwarning(
+                "اتصال لازم", "ابتدا با PIN جفت‌سازی کنید.", parent=self)
+            return
+        self._run_worker(
+            "update_fetch",
+            lambda: self._service.fetch_update_from_peer(
+                peer, self._pair_token),
+        )
+
+    # ==================== مدیریت دسترسی ====================
+
     def _can_manage(self):
         try:
             from electrocalc.auth import security
@@ -607,6 +922,27 @@ class SyncTab(tk.Frame):
                         self._pair_token = None
                         self._log(f"اتصال برقرار نشد: {result}")
                         messagebox.showerror("اتصال ناموفق", result, parent=self)
+                elif name == "update_fetch":
+                    if ok:
+                        self._log(
+                            "بسته به‌روزرسانی از دستگاه دریافت و آماده شد؛ "
+                            "در اجرای بعدی اعمال می‌شود."
+                        )
+                        notes = str(result.get("notes") or "").strip()
+                        detail = (
+                            f"به‌روزرسانی به نسخه "
+                            f"{result.get('version', 'جدید')} آماده شد.\n\n"
+                            "برنامه را ببندید و دوباره اجرا کنید."
+                        )
+                        if notes:
+                            detail += f"\n\nتغییرات این نسخه:\n{notes}"
+                        messagebox.showinfo("به‌روزرسانی", detail,
+                                            parent=self)
+                        self._refresh_update_pending()
+                    else:
+                        self._log(f"دریافت به‌روزرسانی ناموفق بود: {result}")
+                        messagebox.showerror(
+                            "خطای به‌روزرسانی", result, parent=self)
                 elif name == "sync":
                     self._busy = False
                     direction = args[0] if args else "send"
@@ -659,7 +995,8 @@ class SyncTab(tk.Frame):
         for peer in peers:
             self.peer_tree.insert(
                 "", "end", iid=peer["device_id"],
-                values=(peer["ip"], peer["hostname"], peer["device_id"]),
+                values=(peer["ip"], peer["hostname"], peer["device_id"],
+                        peer.get("version") or "—"),
             )
         if peers:
             self._log(f"دستگاه پیدا شد: {len(peers)} دستگاه در شبکه موجود است.")

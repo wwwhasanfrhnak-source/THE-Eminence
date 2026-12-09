@@ -4,7 +4,7 @@
 
 * ``fa``   → Vazirmatn برای متن فارسی/RTL و اعداد داخل متن
 * ``en``   → Inter برای برند، برچسب‌های انگلیسی و واحدها
-* ``mono`` → JetBrains Mono برای مقادیر فنی، کد و ستون‌های عددی
+* ``mono`` → Red Hat Mono برای مقادیر فنی، کد و ستون‌های عددی
 
 وزن‌ها همیشه از یک واژه‌نامهٔ ثابت می‌آیند تا در همهٔ تب‌ها یکسان بمانند:
 ``regular`` (متن/توضیح)، ``medium``/``semibold`` (عنوان کارت، منو، دکمه)
@@ -22,15 +22,15 @@ from electrocalc.utils.paths import assets_dir
 
 FONT_FA = "Vazirmatn"
 FONT_EN = "Inter"
-FONT_MONO = "JetBrains Mono"
+FONT_MONO = "Red Hat Mono"
 
 # خانواده‌های وزن‌دار فایل‌های استاتیک؛ ویندوز این‌ها را به‌عنوان family جدا می‌شناسد.
 FONT_FA_MEDIUM = "Vazirmatn Medium"
 FONT_FA_SEMIBOLD = "Vazirmatn SemiBold"
 FONT_EN_MEDIUM = "Inter Medium"
 FONT_EN_SEMIBOLD = "Inter SemiBold"
-FONT_MONO_MEDIUM = "JetBrains Mono Medium"
-FONT_MONO_SEMIBOLD = "JetBrains Mono SemiBold"
+FONT_MONO_MEDIUM = "Red Hat Mono Medium"
+FONT_MONO_SEMIBOLD = "Red Hat Mono SemiBold"
 
 ROLE_FAMILIES = {"fa": FONT_FA, "en": FONT_EN, "mono": FONT_MONO}
 
@@ -76,6 +76,10 @@ _FONT_FILES = (
     "JetBrainsMono-Medium.ttf",
     "JetBrainsMono-SemiBold.ttf",
     "JetBrainsMono-Bold.ttf",
+    "RedHatMono-Regular.ttf",
+    "RedHatMono-Medium.ttf",
+    "RedHatMono-SemiBold.ttf",
+    "RedHatMono-Bold.ttf",
 )
 
 _FONT_READY = False

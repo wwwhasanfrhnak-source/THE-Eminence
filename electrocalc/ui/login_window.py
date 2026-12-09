@@ -1,5 +1,6 @@
 """Login window using the shared THE Eminence enterprise design system."""
 
+import os
 import socket
 import sqlite3
 import time
@@ -28,6 +29,24 @@ _MAX_ATTEMPTS = 5
 _LOCK_SECONDS = 60
 _ATTEMPT_WINDOW = 300
 _failed_attempts = {}
+
+
+def _import_only_mode():
+    """حالت فقط-فایل‌حساب: حالت بیلد، فایل IMPORT_ONLY کنار برنامه یا متغیر محیطی."""
+    try:
+        from electrocalc.config import build_mode
+        if getattr(build_mode, "IMPORT_ONLY", False):
+            return True
+    except Exception:
+        pass
+    try:
+        from electrocalc.utils.paths import app_dir
+        if (app_dir() / "IMPORT_ONLY").is_file():
+            return True
+    except Exception:
+        pass
+    return os.environ.get("ELECTROCALC_IMPORT_ONLY", "").strip().lower() \
+        in ("1", "true", "yes")
 
 
 def get_active_users():
@@ -186,6 +205,15 @@ class LoginWindow:
         self.pass_entry = ttk.Entry(form, textvariable=self.password_var, show="●")
         self.pass_entry.pack(fill="x", pady=(2, 4), ipady=4)
 
+        # دکمه اتصال به شبکه برای کاربر جدید (همیشهvisible)
+        import_link = tk.Label(
+            form, text="📥 ورود با فایل حساب",
+            bg=p["sidebar"], fg=p["muted"], cursor="hand2",
+            font=(TOKENS["font_family"], 8), anchor="e",
+        )
+        import_link.pack(fill="x", pady=(2, 0))
+        import_link.bind("<Button-1>", lambda _e: self._import_account_file())
+
         # 4. فضای انیمیشن (تیک و ضربدر) - با فاصله بیشتر از فرم
         self.anim_frame = tk.Frame(shell, bg=p["bg"], height=90)
         self.anim_frame.pack(fill="x", pady=(15, 0))  # فاصله ۱۵ پیکسلی از بالا
@@ -214,11 +242,25 @@ class LoginWindow:
                      font=(TOKENS["font_family"], 9), bg=self.palette["sidebar"],
                      fg=self.palette["danger"], pady=10).pack(fill="x")
             if self.first_run:
-                pill_button(
-                    self.users_container,
-                    "ایجاد مدیر اولیه",
-                    command=self._create_first_admin,
-                ).pack(fill="x", padx=8, pady=(0, 8))
+                if _import_only_mode():
+                    tk.Label(
+                        self.users_container,
+                        text=(
+                            "برای شروع، فایل حسابی که مدیر برایتان فرستاده "
+                            "را وارد کنید.\nاز لینک «ورود با فایل حساب» "
+                            "زیر فرم استفاده کنید."
+                        ),
+                        font=(TOKENS["font_family"], 9),
+                        bg=self.palette["sidebar"],
+                        fg=self.palette["muted"], pady=12,
+                        justify="center",
+                    ).pack(fill="x")
+                else:
+                    pill_button(
+                        self.users_container,
+                        "ایجاد مدیر اولیه",
+                        command=self._create_first_admin,
+                    ).pack(fill="x", padx=8, pady=(0, 8))
             return
         for index, user in enumerate(self.user_list):
             self.avatar_cache[f"av_{index}"] = get_avatar(user, 34)
@@ -238,6 +280,39 @@ class LoginWindow:
                 widget.bind("<Button-1>", lambda event, idx=index: self._pick_user(idx))
                 widget.bind("<Enter>", lambda event, target=row: target.configure(bg=self.palette["bg"]))
                 widget.bind("<Leave>", lambda event, target=row: target.configure(bg=self.palette["sidebar"]))
+
+    def _import_account_file(self):
+        from tkinter import filedialog, simpledialog
+        path = filedialog.askopenfilename(
+            parent=self.root,
+            title="انتخاب فایل حساب",
+            filetypes=[("فایل حساب ElectroCalc", "*.ecacc"),
+                       ("همه فایل‌ها", "*.*")],
+        )
+        if not path:
+            return
+        passphrase = simpledialog.askstring(
+            "گذرواژه فایل",
+            "گذرواژه‌ای که مدیر برای فایل حساب تعیین کرده را وارد کنید:",
+            show="*", parent=self.root)
+        if not passphrase:
+            return
+        try:
+            from electrocalc.core import account_transfer
+            username = account_transfer.import_account(path, passphrase)
+        except Exception as exc:
+            messagebox.showerror("ورود فایل حساب", str(exc), parent=self.root)
+            return
+        self._load_users()
+        for i, u in enumerate(self.user_list):
+            if u["username"] == username:
+                self._pick_user(i)
+                break
+        messagebox.showinfo(
+            "ورود فایل حساب",
+            f"حساب «{username}» با موفقیت وارد شد.\n"
+            "اکنون با رمز عبور خود وارد شوید.",
+            parent=self.root)
 
     def _create_first_admin(self):
         username = simpledialog.askstring(

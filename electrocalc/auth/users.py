@@ -310,7 +310,7 @@ def list_users(search="", status=None, platform=None, include_archived=False):
             where.append("u.account_status = ?")
             params.append(status)
         elif not include_archived:
-            where.append("u.account_status != 'archived'")
+            where.append("u.account_status NOT IN ('archived', 'deleted')")
         if platform in _PLATFORM_COLUMNS:
             where.append(f"u.{_PLATFORM_COLUMNS[platform]} = 1")
         where_sql = (" WHERE " + " AND ".join(where)) if where else ""
@@ -586,6 +586,7 @@ def set_account_status(actor, username, status):
             "disabled": "user_disable",
             "blocked": "user_block",
             "archived": "user_archive",
+            "deleted": "user_delete",
         }[status]
         from electrocalc.core import audit
         audit.log_action(
@@ -613,8 +614,8 @@ def archive_user(actor, username):
 
 
 def delete_user(actor, username):
-    """سازگاری نام قدیمی: حذف فیزیکی انجام نمی‌شود، بایگانی می‌شود."""
-    return archive_user(actor, username)
+    """حذف کاربر: وضعیت «حذف شده»؛ رکوردها و آمار او حفظ می‌شود."""
+    return set_account_status(actor, username, "deleted")
 
 
 def set_platform_access(actor, username, platform_windows,
@@ -742,7 +743,7 @@ def count_users(include_archived=False):
     try:
         sql = "SELECT COUNT(*) AS c FROM users"
         if not include_archived:
-            sql += " WHERE account_status != 'archived'"
+            sql += " WHERE account_status NOT IN ('archived', 'deleted')"
         return conn.execute(sql).fetchone()["c"]
     finally:
         conn.close()
