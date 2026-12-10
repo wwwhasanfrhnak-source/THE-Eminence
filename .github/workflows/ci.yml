@@ -20,14 +20,8 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
 
-      - name: Compile
-        run: python -m compileall -q electrocalc main.py main_qt.py mobile_app
+      - name: Compile desktop application
+        run: python -m compileall -q electrocalc main.py main_qt.py
 
-      - name: Test
+      - name: Test desktop application
         run: python -m pytest -q
-
-      - name: Compile Android Python source
-        run: python -m compileall -q mobile_app
-
-      - name: Test Android core (desktop Python)
-        run: python -m pytest mobile_app/tests -q
