@@ -45,9 +45,10 @@ from electrocalc.utils.paths import data_dir
 # ----------------------------------------------------------------------
 # کلید عمومی مورد اعتماد — تنها مبنای verify امضا در Import
 # ----------------------------------------------------------------------
-# ECISS-1 — تولید ۲۰۲۶-۱۲-۱۳؛ کلید خصوصی فقط نزد مدیر صادرکننده است.
-TRUSTED_ISSUER_PUBLIC_KEY_B64 = "rfk1UjTJd38zWk/hGM0rJuWfn+OFnQkD3a/W7rOE/F4="
-TRUSTED_ISSUER_KEY_ID = "eciss-14b041612369d015"
+# ECISS-2 — چرخش ۲۰۲۶-۱۲-۱۳ پس از فرض افشای ECISS-1؛ کلید خصوصی فقط
+# نزد مدیر صادرکننده است و در هیچ فایل توزیعی قرار نمی‌گیرد.
+TRUSTED_ISSUER_PUBLIC_KEY_B64 = "4l/LmmwJdN6lAOs6NVJ1jHmNujcWnFEmBa5tlDGPIis="
+TRUSTED_ISSUER_KEY_ID = "eciss-e89ef7a5bb988f6b"
 
 _KEY_FILE_NAME = "issuer_private.eciss"
 _ITERATIONS = 200_000
