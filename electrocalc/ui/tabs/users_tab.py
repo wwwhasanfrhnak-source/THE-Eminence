@@ -398,6 +398,13 @@ class UsersTab(ScrollableFrame):
             messagebox.showerror("خطا", "گذرواژه‌ها یکسان نیستند.",
                                  parent=self.winfo_toplevel())
             return
+        issuer_pass = simpledialog.askstring(
+            "کلید صادرکننده",
+            "گذرواژه کلید خصوصی صادرکننده را وارد کنید\n"
+            "(برای امضای فایل حساب لازم است):",
+            show="*", parent=self.winfo_toplevel())
+        if not issuer_pass:
+            return
         try:
             from electrocalc.core import account_transfer
             account_transfer.export_account(
@@ -406,7 +413,8 @@ class UsersTab(ScrollableFrame):
                 account_mode=account_mode,
                 expires_at=expires_at,
                 issuer_username=(self._actor() or {}).get(
-                    "username", "admin"))
+                    "username", "admin"),
+                issuer_passphrase=issuer_pass)
         except Exception as exc:
             messagebox.showerror("خروجی حساب", str(exc),
                                  parent=self.winfo_toplevel())

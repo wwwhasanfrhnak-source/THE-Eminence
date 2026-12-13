@@ -7,8 +7,10 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from conftest import TEST_ISSUER_PASSPHRASE
 from electrocalc.auth import sessions, users
-from electrocalc.core import account_transfer, device_identity
+from electrocalc.core import (account_transfer, device_identity,
+                              issuer_keys)
 from electrocalc.data.database import get_connection, init_db
 
 
@@ -47,7 +49,15 @@ def _delete_user(username):
         conn.close()
 
 
+def _issuer_sign(canonical: bytes) -> str:
+    """امضای معتبر با کلید خصوصی issuer تستی."""
+    import base64
+    priv = issuer_keys.load_issuer_private_key(TEST_ISSUER_PASSPHRASE)
+    return base64.b64encode(priv.sign(canonical)).decode("ascii")
+
+
 def _export(username, path, mode="device", device=None, **kw):
+    kw.setdefault("issuer_passphrase", TEST_ISSUER_PASSPHRASE)
     return account_transfer.export_account(
         username, "file-pass-123", str(path),
         target_device_id=device, account_mode=mode, **kw)
@@ -58,10 +68,10 @@ def _local_device():
 
 
 def _craft_payload(**overrides):
-    """payload v2 دستی با امضای معتبر دستگاه محلی (برای سناریوهای جعل)."""
+    """payload v3 دستی با امضای معتبر issuer تستی (برای سناریوهای جعل)."""
     payload = {
         "format": "ecacc",
-        "version": 2,
+        "version": 3,
         "file_id": uuid.uuid4().hex,
         "account_mode": "device",
         "issued_at": datetime.now().isoformat(timespec="seconds"),
@@ -69,7 +79,8 @@ def _craft_payload(**overrides):
         "issuer": {
             "username": "forged-admin",
             "device_id": "EC-FORGED",
-            "public_key": device_identity.get_public_key_b64(),
+            "public_key": issuer_keys.trusted_public_key_b64(),
+            "key_id": issuer_keys.issuer_key_id(),
         },
         "target_device_id": _local_device(),
         "user": {"username": "crafted_" + uuid.uuid4().hex[:8],
@@ -82,7 +93,7 @@ def _craft_payload(**overrides):
         {k: v for k, v in payload.items() if k != "signature"},
         ensure_ascii=False, sort_keys=True, separators=(",", ":")
     ).encode("utf-8")
-    payload["signature"] = device_identity.sign(canonical)
+    payload["signature"] = _issuer_sign(canonical)
     return payload
 
 
@@ -215,7 +226,7 @@ def test_invalid_signature_rejected(tmp_path):
     path = tmp_path / "forged.ecacc"
     payload = _craft_payload()
     # امضا را با داده دیگر جایگزین کن — امضا نامعتبر می‌شود
-    payload["signature"] = device_identity.sign(b"different-data")
+    payload["signature"] = _issuer_sign(b"different-data")
     _write_payload(path, payload)
     with pytest.raises(account_transfer.AccountTransferError,
                        match="امضا"):
@@ -260,7 +271,7 @@ def test_expired_file_rejected(tmp_path):
         {k: v for k, v in payload.items() if k != "signature"},
         ensure_ascii=False, sort_keys=True, separators=(",", ":")
     ).encode("utf-8")
-    payload["signature"] = device_identity.sign(canonical)
+    payload["signature"] = _issuer_sign(canonical)
     _write_payload(path, payload)
     with pytest.raises(account_transfer.AccountTransferError,
                        match="منقضی"):
@@ -420,6 +431,96 @@ def test_standard_mode_has_no_device_lock(tmp_path):
     assert row["account_mode"] == "standard"
     assert not row["bound_device_id"]
     _delete_user(username)
+
+
+# ----------------------------------------------------------------------
+# امنیت issuer key — جداسازی کامل از کلید دستگاه
+# ----------------------------------------------------------------------
+def test_device_key_signature_rejected(tmp_path):
+    """payload v3 امضاشده با کلید دستگاه (نه issuer) باید رد شود —
+    این دقیقاً حفره‌ای بود که در audit پیدا شد."""
+    path = tmp_path / "devicesig.ecacc"
+    payload = _craft_payload(account_mode="standard",
+                             target_device_id=None)
+    canonical = json.dumps(
+        {k: v for k, v in payload.items() if k != "signature"},
+        ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    payload["signature"] = device_identity.sign(canonical)
+    _write_payload(path, payload)
+    with pytest.raises(account_transfer.AccountTransferError,
+                       match="امضا"):
+        account_transfer.import_account(str(path), "file-pass-123")
+
+
+def test_old_v2_file_rejected(tmp_path):
+    """فایل v2 قدیمی (حتی با امضای معتبر issuer) رد می‌شود — بدون
+    مسیر سازگاری ناامن."""
+    path = tmp_path / "v2.ecacc"
+    payload = _craft_payload(version=2, account_mode="standard",
+                             target_device_id=None)
+    _write_payload(path, payload)
+    with pytest.raises(account_transfer.AccountTransferError,
+                       match="نسخه"):
+        account_transfer.import_account(str(path), "file-pass-123")
+
+
+def test_payload_public_key_is_not_trusted(tmp_path):
+    """public_key داخل payload اطلاعاتی است؛ امضای issuer معتبر روی
+    payload با public_key دلخواه همچنان معتبر است و reject نمی‌شود به
+   ‌خاطر آن فیلد — اما امضای ساختگی با همان کلید رد می‌شود (تست بالا).
+    اینجا بررسی می‌کنیم فیلد public_key در verify دخالت ندارد:"""
+    path = tmp_path / "pk.ecacc"
+    payload = _craft_payload(account_mode="standard",
+                             target_device_id=None)
+    payload["issuer"]["public_key"] = "AAAAAAAAAAAAAAAAAAAAAAAA" \
+        "AAAAAAAAAAAAAAAAAAA="
+    # امضای قبلی دیگر معتبر نیست (canonical تغییر کرد) → reject
+    _write_payload(path, payload)
+    with pytest.raises(account_transfer.AccountTransferError):
+        account_transfer.import_account(str(path), "file-pass-123")
+
+
+def test_export_fails_without_issuer_key(tmp_path, monkeypatch):
+    """بدون فایل کلید خصوصی issuer، Export متوقف می‌شود."""
+    username = "ecacc_nk_" + uuid.uuid4().hex[:6]
+    _make_user(username)
+    monkeypatch.setattr(
+        issuer_keys, "issuer_key_path",
+        lambda: tmp_path / "nonexistent" / "issuer_private.eciss")
+    with pytest.raises(issuer_keys.IssuerKeyError, match="صادرکننده"):
+        _export(username, tmp_path / "a.ecacc", mode="standard")
+    _delete_user(username)
+
+
+def test_export_fails_with_wrong_issuer_passphrase(tmp_path):
+    """گذرواژه اشتباه کلید خصوصی → Export متوقف می‌شود."""
+    username = "ecacc_wp2_" + uuid.uuid4().hex[:6]
+    _make_user(username)
+    with pytest.raises(issuer_keys.IssuerKeyError):
+        account_transfer.export_account(
+            username, "file-pass-123", str(tmp_path / "a.ecacc"),
+            account_mode="standard",
+            issuer_passphrase="wrong-issuer-pass")
+    _delete_user(username)
+
+
+def test_export_without_issuer_passphrase_fails(tmp_path):
+    username = "ecacc_np_" + uuid.uuid4().hex[:6]
+    _make_user(username)
+    with pytest.raises(issuer_keys.IssuerKeyError):
+        account_transfer.export_account(
+            username, "file-pass-123", str(tmp_path / "a.ecacc"),
+            account_mode="standard")
+    _delete_user(username)
+
+
+def test_issuer_signature_verifies_with_trusted_key():
+    """امضای issuer با TRUSTED_ISSUER_PUBLIC_KEY verify می‌شود."""
+    data = b"ecacc-canonical-test"
+    sig = _issuer_sign(data)
+    assert issuer_keys.verify_issuer(data, sig)
+    assert not issuer_keys.verify_issuer(b"other", sig)
 
 
 def test_schema_version_and_tables():

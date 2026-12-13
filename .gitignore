@@ -51,3 +51,7 @@ pinned_tabs.json
 /dist-clean/
 /*.log
 /smoke.zip
+
+# ECACC issuer private key (passphrase-encrypted, never commit)
+*.eciss
+issuer_private*

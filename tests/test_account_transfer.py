@@ -6,6 +6,7 @@ import pytest
 
 from electrocalc.auth import users
 from electrocalc.core import account_transfer
+from conftest import TEST_ISSUER_PASSPHRASE
 from electrocalc.data.database import get_connection
 
 
@@ -39,7 +40,8 @@ def test_export_import_roundtrip(tmp_path):
     _make_user(username)
     path = tmp_path / "account.bin"
 
-    account_transfer.export_account(username, "strong-pass-1", str(path))
+    account_transfer.export_account(username, "strong-pass-1", str(path),
+        issuer_passphrase=TEST_ISSUER_PASSPHRASE)
     assert path.exists() and path.stat().st_size > 0
 
     # کاربر را حذف کن تا ورود واقعاً بازیابی شود
@@ -76,7 +78,8 @@ def test_import_wrong_passphrase_fails(tmp_path):
     username = "transfer_bad_" + uuid.uuid4().hex[:8]
     _make_user(username)
     path = tmp_path / "account.bin"
-    account_transfer.export_account(username, "right-pass", str(path))
+    account_transfer.export_account(username, "right-pass", str(path),
+        issuer_passphrase=TEST_ISSUER_PASSPHRASE)
 
     with pytest.raises(ValueError, match="گذرواژه"):
         account_transfer.import_account(str(path), "wrong-pass")
@@ -95,6 +98,7 @@ def test_export_unknown_user_fails(tmp_path):
             "no_such_user_" + uuid.uuid4().hex[:6],
             "strong-pass",
             str(tmp_path / "x.bin"),
+            issuer_passphrase=TEST_ISSUER_PASSPHRASE,
         )
 
 

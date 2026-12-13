@@ -4,8 +4,10 @@
 اختیاری و امضای دیجیتال دستگاه صادرکننده است.
 
 رمزنگاری: PBKDF2-HMAC-SHA256 (۲۰۰هزار iteration) + Fernet.
-امضا: Ed25519 با کلید خصوصی دستگاه صادرکننده — целостность payload
-و مبدأ ساخت فایل را تضمین می‌کند (کلید خصوصی هرگز داخل فایل نیست).
+امضا: Ed25519 با **کلید خصوصی صادرکننده** (issuer_keys) — کلید دستگاه
+هرگز امضای فایل نیست. اعتبارسنجی فقط با TRUSTED_ISSUER_PUBLIC_KEY که در
+برنامه کامپایل شده انجام می‌شود؛ ``issuer.public_key`` داخل payload
+صرفاً اطلاعاتی است.
 
 حالت‌های حساب (``account_mode``):
 * ``standard`` — بدون قفل دستگاه؛ فایل فقط یک‌بار در همین نصب مصرف می‌شود.
@@ -30,13 +32,13 @@ from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
-from electrocalc.core import device_identity
+from electrocalc.core import device_identity, issuer_keys
 from electrocalc.data.database import get_connection
 
 _SALT_LEN = 16
 _ITERATIONS = 200_000
 FORMAT_NAME = "ecacc"
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 ACCOUNT_MODES = ("standard", "device", "org")
 
 
@@ -122,11 +124,14 @@ def export_account(username: str, passphrase: str, path: str,
                    target_device_id: str | None = None,
                    account_mode: str = "standard",
                    expires_at: str | None = None,
-                   issuer_username: str = "") -> dict:
-    """ساخت فایل .ecacc رمزنگاری‌شده و امضاشده.
+                   issuer_username: str = "",
+                   issuer_passphrase: str | None = None) -> dict:
+    """ساخت فایل .ecacc v3 رمزنگاری‌شده و امضاشده توسط صادرکننده.
 
     ``target_device_id``: شناسه EC-… دستگاه مقصد (الزامی برای device/org).
     ``expires_at``: ISO datetime انقضا (اختیاری).
+    ``issuer_passphrase``: گذرواژه فایل کلید خصوصی صادرکننده — بدون آن
+    (یا با گذرواژه اشتباه/فایل غایب) Export متوقف می‌شود.
     """
     if account_mode not in ACCOUNT_MODES:
         raise ValueError("حالت حساب نامعتبر است.")
@@ -151,7 +156,11 @@ def export_account(username: str, passphrase: str, path: str,
         conn.close()
 
     issuer_device_id = device_identity.get_device_id()
-    issuer_pub_b64 = device_identity.get_public_key_b64()
+
+    # امضا فقط با کلید خصوصی صادرکننده — کلید دستگاه هرگز امضای
+    # فایل حساب نیست. بدون کلید/گذرواژه صحیح Export انجام نمی‌شود.
+    issuer_priv = issuer_keys.load_issuer_private_key(
+        issuer_passphrase or "")
 
     payload = {
         "format": FORMAT_NAME,
@@ -163,13 +172,17 @@ def export_account(username: str, passphrase: str, path: str,
         "issuer": {
             "username": issuer_username or "admin",
             "device_id": issuer_device_id,
-            "public_key": issuer_pub_b64,
+            # اطلاعاتی است — مبنای اعتماد نیست؛ verify فقط با
+            # TRUSTED_ISSUER_PUBLIC_KEY انجام می‌شود.
+            "public_key": issuer_keys.trusted_public_key_b64(),
+            "key_id": issuer_keys.issuer_key_id(),
         },
         "target_device_id": target_device_id,
         "user": user,
         "permissions": perms,
     }
-    payload["signature"] = device_identity.sign(_canonical(payload))
+    payload["signature"] = base64.b64encode(
+        issuer_priv.sign(_canonical(payload))).decode("ascii")
 
     token = encrypt_bytes(
         json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -184,7 +197,13 @@ def export_account(username: str, passphrase: str, path: str,
 # Import — اعتبارسنجی + مصرف اتمیک
 # ----------------------------------------------------------------------
 def _validate_v2(payload: dict, expected_device_id: str) -> dict:
-    """اعتبارسنجی ساختار، امضا، دستگاه و تاریخ — قبل از هر نوشتن."""
+    """اعتبارسنجی ساختار، امضای صادرکننده، دستگاه و تاریخ — v3.
+
+    امضا فقط با TRUSTED_ISSUER_PUBLIC_KEY بررسی می‌شود؛ فیلد
+    ``issuer.public_key`` داخل payload صرفاً اطلاعاتی است و در
+    اعتماد نقش ندارد. فایل‌های v2 (امضاشده با کلید دستگاه) به‌خاطر
+    VERSION mismatch رد می‌شوند.
+    """
     if not isinstance(payload, dict):
         raise AccountTransferError("فایل حساب نامعتبر است.")
     if payload.get("format") != FORMAT_NAME or \
@@ -199,13 +218,10 @@ def _validate_v2(payload: dict, expected_device_id: str) -> dict:
     if mode not in ACCOUNT_MODES:
         raise AccountTransferError("حالت حساب در فایل نامعتبر است.")
 
-    issuer = payload.get("issuer") or {}
-    pub_b64 = issuer.get("public_key")
     signature = payload.get("signature")
-    if not pub_b64 or not signature:
+    if not signature:
         raise AccountTransferError("امضای صادرکننده در فایل نیست.")
-    if not device_identity.verify_with_public(
-            pub_b64, _canonical(payload), signature):
+    if not issuer_keys.verify_issuer(_canonical(payload), signature):
         raise AccountTransferError(
             "امضای فایل نامعتبر است؛ فایل دست‌کاری شده یا جعلی است.")
 
@@ -236,7 +252,7 @@ def _validate_v2(payload: dict, expected_device_id: str) -> dict:
         "mode": mode,
         "user": user,
         "permissions": perms,
-        "issuer": issuer.get("username") or "",
+        "issuer": (payload.get("issuer") or {}).get("username") or "",
         "expires_at": payload.get("expires_at"),
     }
 
