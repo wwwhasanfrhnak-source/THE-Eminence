@@ -12,6 +12,7 @@ from electrocalc.ui.design_system import fit_dialog, icon_button, pill_button
 from electrocalc.ui.labels import project_status_fa
 from electrocalc.ui.premium_components import PageHeader, harmonize_dialog
 from electrocalc.ui.scrollable_frame import ScrollableFrame
+from electrocalc.ui.virtual_treeview import VirtualTreeview
 
 
 class ProjectsTab(ScrollableFrame):
@@ -62,13 +63,8 @@ class ProjectsTab(ScrollableFrame):
         entry.bind("<KeyRelease>", lambda e: self.refresh())
 
         cols = ("id", "name", "customer", "status", "start_date", "members")
-        self.tree = ttk.Treeview(parent, columns=cols, show="headings", height=13)
-        self.tree.heading("id", text="ID")
-        self.tree.heading("name", text="نام پروژه")
-        self.tree.heading("customer", text="مشتری")
-        self.tree.heading("status", text="وضعیت")
-        self.tree.heading("start_date", text="شروع")
-        self.tree.heading("members", text="👥 اعضا")
+        headings = ["ID", "نام پروژه", "مشتری", "وضعیت", "شروع", "👥 اعضا"]
+        self.tree = VirtualTreeview(parent, columns=cols, headings=headings)
 
         self.tree.column("id", width=45, anchor="center")
         self.tree.column("name", width=220)
@@ -80,8 +76,6 @@ class ProjectsTab(ScrollableFrame):
         self.tree.pack(fill="both", expand=True)
 
     def refresh(self):
-        for item in self.tree.get_children():
-            self.tree.delete(item)
         search = self.search_var.get().strip()
 
         if self._can_see_all():
@@ -91,12 +85,16 @@ class ProjectsTab(ScrollableFrame):
                         if self.app.current_user else "")
             projects = proj.list_projects_for_user(username, search)
 
+        table_rows = []
         for p in projects:
             status_fa = project_status_fa(p["status"])
             m = proj.count_members(p["id"])
-            self.tree.insert("", "end", values=(
-                p["id"], p["name"], p["customer"] or "-",
-                status_fa, p["start_date"] or "-", f"{m} نفر"))
+            table_rows.append((
+                str(p["id"]),
+                (p["id"], p["name"], p["customer"] or "-",
+                 status_fa, p["start_date"] or "-", f"{m} نفر"),
+            ))
+        self.tree.set_rows(table_rows)
 
     def _selected_id(self):
         sel = self.tree.selection()
@@ -151,8 +149,7 @@ class ProjectsTab(ScrollableFrame):
         try:
             headers = ["نام پروژه", "مشتری", "وضعیت", "شروع", "اعضا"]
             rows = []
-            for item in self.tree.get_children():
-                vals = self.tree.item(item, "values")
+            for vals in self.tree.iter_values():
                 rows.append((vals[1], vals[2], vals[3], vals[4], vals[5]))
 
             if not rows:
@@ -178,8 +175,7 @@ class ProjectsTab(ScrollableFrame):
         try:
             headers = ["نام پروژه", "مشتری", "وضعیت", "شروع", "اعضا"]
             rows = []
-            for item in self.tree.get_children():
-                vals = self.tree.item(item, "values")
+            for vals in self.tree.iter_values():
                 rows.append((vals[1], vals[2], vals[3], vals[4], vals[5]))
 
             if not rows:

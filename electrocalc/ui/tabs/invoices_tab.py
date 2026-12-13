@@ -17,6 +17,7 @@ from electrocalc.ui.premium_components import (
     family_of,
     money_text,
 )
+from electrocalc.ui.virtual_treeview import VirtualTreeview
 
 
 def _monthly_series(rows, value_key="total", status=None):
@@ -128,17 +129,10 @@ class InvoicesTab(ScrollableFrame):
         list_card.pack(fill="both", expand=True, pady=(0, 12))
 
         columns = ("number", "customer", "date", "total", "status")
-        self.tree = ttk.Treeview(list_card.body, columns=columns,
-                                 show="headings", height=12)
-        headings = {
-            "number": "شماره",
-            "customer": "مشتری",
-            "date": "تاریخ",
-            "total": "مبلغ",
-            "status": "وضعیت",
-        }
-        for col, text in headings.items():
-            self.tree.heading(col, text=text)
+        self.tree = VirtualTreeview(
+            list_card.body, columns=columns,
+            headings=["شماره", "مشتری", "تاریخ", "مبلغ", "وضعیت"])
+        for col in columns:
             self.tree.column(col, anchor="center",
                              width=150 if col != "customer" else 220,
                              stretch=(col == "customer"))
@@ -148,11 +142,7 @@ class InvoicesTab(ScrollableFrame):
         self.tree.tag_configure("draft", foreground=p["muted"])
         self.tree.tag_configure("cancel", foreground=p["danger"])
 
-        scroll = ttk.Scrollbar(list_card.body, orient="vertical",
-                               command=self.tree.yview)
-        self.tree.configure(yscrollcommand=scroll.set)
-        scroll.pack(side="left", fill="y")
-        self.tree.pack(side="right", fill="both", expand=True)
+        self.tree.pack(fill="both", expand=True)
 
         self.tree.bind("<Double-1>", lambda e: self._edit_invoice())
 
@@ -229,9 +219,6 @@ class InvoicesTab(ScrollableFrame):
     # لیست
     # ====================================================
     def _refresh_list(self):
-        for item in self.tree.get_children():
-            self.tree.delete(item)
-
         search = self.search_var.get().strip()
         try:
             rows = inv.list_invoices(search=search)
@@ -245,14 +232,18 @@ class InvoicesTab(ScrollableFrame):
             "پیش‌نویس": "draft",
             "لغو‌شده": "cancel",
         }
+        table_rows = []
         for r in rows:
-            self.tree.insert("", "end", iid=str(r["id"]), values=(
-                r["number"],
-                r.get("customer_name") or "—",
-                r["issue_date"],
-                money_text(r['total']),
-                r["status"],
-            ), tags=(tag_by_status.get(r["status"], "draft"),))
+            table_rows.append((
+                str(r["id"]),
+                (r["number"],
+                 r.get("customer_name") or "—",
+                 r["issue_date"],
+                 money_text(r['total']),
+                 r["status"]),
+                (tag_by_status.get(r["status"], "draft"),),
+            ))
+        self.tree.set_rows(table_rows)
 
         self._refresh_kpi(rows)
         self.empty_hint.configure(

@@ -21,6 +21,8 @@ _recent_reauthentication = ContextVar("electrocalc_reauthentication", default=No
 def _resolve_principal(principal):
     from electrocalc.auth.sessions import SessionError, validate_token
 
+    # اعتبارسنجی نشست در هر فراخوانی الزامی است: غیرفعال‌سازی حساب،
+    # لغو نشست یا مسدودی دستگاه باید بلافاصله اعمال شود و cache مجاز نیست.
     try:
         session = validate_token(
             principal.token, platform=principal.platform, touch=False

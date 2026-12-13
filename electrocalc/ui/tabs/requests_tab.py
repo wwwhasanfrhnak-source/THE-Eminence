@@ -14,6 +14,7 @@ from electrocalc.ui.premium_components import (
     PageHeader, harmonize_dialog, money_text,
 )
 from electrocalc.ui.scrollable_frame import ScrollableFrame
+from electrocalc.ui.virtual_treeview import VirtualTreeview
 
 
 class RequestsTab(ScrollableFrame):
@@ -92,20 +93,16 @@ class RequestsTab(ScrollableFrame):
         # جدول
         cols = ("id", "title", "project", "requester", "total",
                 "customer", "status")
-        self.tree = ttk.Treeview(p, columns=cols, show="headings", height=15)
+        headings = ["ID", "عنوان", "پروژه", "درخواست‌کننده", "جمع تخمینی",
+                    "مشتری", "وضعیت"]
+        self.tree = VirtualTreeview(p, columns=cols, headings=headings)
 
-        headers = {
-            "id": "ID", "title": "عنوان", "project": "پروژه",
-            "requester": "درخواست‌کننده", "total": "جمع تخمینی",
-            "customer": "مشتری", "status": "وضعیت",
-        }
         widths = {
             "id": 40, "title": 200, "project": 130, "requester": 100,
             "total": 120, "customer": 130, "status": 130,
         }
 
         for c in cols:
-            self.tree.heading(c, text=headers[c])
             self.tree.column(c, width=widths[c],
                               anchor="center" if c in ("id", "total")
                               else "w")
@@ -114,9 +111,6 @@ class RequestsTab(ScrollableFrame):
         self.tree.bind("<Double-1>", lambda e: self._view())
 
     def refresh(self):
-        for i in self.tree.get_children():
-            self.tree.delete(i)
-
         # فیلتر وضعیت
         status_filter = None
         if self.filter_status.get() != "همه":
@@ -134,27 +128,30 @@ class RequestsTab(ScrollableFrame):
                                         status=status_filter)
 
         total_amount = 0
+        table_rows = []
         for r in rows:
             total_amount += r["total_estimate"] or 0
             status_fa = mr_module.STATUS_FA.get(r["status"], r["status"])
-            self.tree.insert("", "end", iid=str(r["id"]),
-                              values=(r["id"], r["title"],
-                                       r["project_name"] or "-",
-                                       r["requester"],
-                                       money_text(r['total_estimate']),
-                                       r["customer_name"] or "-",
-                                       status_fa))
-
-        # رنگ‌بندی بر اساس وضعیت
-        for iid in self.tree.get_children():
-            vals = self.tree.item(iid, "values")
-            status = vals[6]
-            if status == "ارسال شده به مشتری":
-                self.tree.item(iid, tags=("sent",))
-            elif status == "تأیید شده":
-                self.tree.item(iid, tags=("approved",))
-            elif status == "رد شده":
-                self.tree.item(iid, tags=("rejected",))
+            # رنگ‌بندی بر اساس وضعیت
+            if status_fa == "ارسال شده به مشتری":
+                tags = ("sent",)
+            elif status_fa == "تأیید شده":
+                tags = ("approved",)
+            elif status_fa == "رد شده":
+                tags = ("rejected",)
+            else:
+                tags = ()
+            table_rows.append((
+                str(r["id"]),
+                (r["id"], r["title"],
+                 r["project_name"] or "-",
+                 r["requester"],
+                 money_text(r['total_estimate']),
+                 r["customer_name"] or "-",
+                 status_fa),
+                tags,
+            ))
+        self.tree.set_rows(table_rows)
 
         palette = getattr(self, "palette", {})
         self.tree.tag_configure("sent",

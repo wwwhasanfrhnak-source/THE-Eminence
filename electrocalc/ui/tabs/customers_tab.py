@@ -11,6 +11,7 @@ from electrocalc.ui.premium_components import (
     PageHeader, harmonize_dialog, money_text,
 )
 from electrocalc.ui.scrollable_frame import ScrollableFrame
+from electrocalc.ui.virtual_treeview import VirtualTreeview
 
 
 class CustomersTab(ScrollableFrame):
@@ -67,15 +68,13 @@ class CustomersTab(ScrollableFrame):
 
         # جدول
         cols = ("id", "name", "company", "mobile", "city", "projects")
-        self.tree = ttk.Treeview(p, columns=cols, show="headings", height=15)
+        headings = ["ID", "نام", "شرکت", "موبایل", "شهر", "پروژه‌ها"]
+        self.tree = VirtualTreeview(p, columns=cols, headings=headings)
 
-        headers = {"id": "ID", "name": "نام", "company": "شرکت",
-                   "mobile": "موبایل", "city": "شهر", "projects": "پروژه‌ها"}
         widths = {"id": 40, "name": 180, "company": 180,
                   "mobile": 120, "city": 100, "projects": 80}
 
         for c in cols:
-            self.tree.heading(c, text=headers[c])
             self.tree.column(c, width=widths[c],
                               anchor="center" if c in ("id", "projects")
                               else "w")
@@ -84,20 +83,21 @@ class CustomersTab(ScrollableFrame):
         self.tree.bind("<Double-1>", lambda e: self._show_projects())
 
     def refresh(self):
-        for i in self.tree.get_children():
-            self.tree.delete(i)
-
         search = self.search_var.get().strip()
         rows = customers_module.list_customers(search)
 
+        table_rows = []
         for c in rows:
             stats = customers_module.customer_stats(c["name"])
-            self.tree.insert("", "end", iid=str(c["id"]),
-                              values=(c["id"], c["name"],
-                                       c["company"] or "-",
-                                       c["mobile"] or c["phone"] or "-",
-                                       c["city"] or "-",
-                                       stats["projects"]))
+            table_rows.append((
+                str(c["id"]),
+                (c["id"], c["name"],
+                 c["company"] or "-",
+                 c["mobile"] or c["phone"] or "-",
+                 c["city"] or "-",
+                 stats["projects"]),
+            ))
+        self.tree.set_rows(table_rows)
 
         self.summary_var.set(f"📊  مجموع: {len(rows)} مشتری")
 

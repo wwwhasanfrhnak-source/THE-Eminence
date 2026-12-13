@@ -16,6 +16,7 @@ from electrocalc.ui.premium_components import (
     KpiCard, PageHeader, SurfaceCard, harmonize_dialog, money_text,
 )
 from electrocalc.ui.scrollable_frame import ScrollableFrame
+from electrocalc.ui.virtual_treeview import VirtualTreeview
 
 
 class WarehouseTab(ScrollableFrame):
@@ -112,14 +113,11 @@ class WarehouseTab(ScrollableFrame):
 
         cols = ("id", "name", "category", "quantity", "unit",
                 "min_qty", "purchase", "sale", "supplier", "value")
-        self.tree = ttk.Treeview(tree_parent, columns=cols, show="headings", height=15)
+        headings = ["ID", "نام کالا", "دسته", "موجودی", "واحد",
+                    "حداقل", "خرید", "فروش", "تأمین‌کننده", "ارزش"]
+        self.tree = VirtualTreeview(tree_parent, columns=cols,
+                                    headings=headings)
 
-        headers = {
-            "id": "ID", "name": "نام کالا", "category": "دسته",
-            "quantity": "موجودی", "unit": "واحد",
-            "min_qty": "حداقل", "purchase": "خرید",
-            "sale": "فروش", "supplier": "تأمین‌کننده", "value": "ارزش",
-        }
         widths = {
             "id": 40, "name": 180, "category": 130,
             "quantity": 80, "unit": 60, "min_qty": 70,
@@ -127,16 +125,11 @@ class WarehouseTab(ScrollableFrame):
         }
 
         for c in cols:
-            self.tree.heading(c, text=headers[c])
             self.tree.column(c, width=widths[c],
                               anchor="w" if c in ("name", "category", "supplier")
                               else "center")
 
-        tree_scroll = ttk.Scrollbar(tree_parent, orient="vertical",
-                                    command=self.tree.yview)
-        self.tree.configure(yscrollcommand=tree_scroll.set)
-        tree_scroll.pack(side="left", fill="y")
-        self.tree.pack(side="right", fill="both", expand=True)
+        self.tree.pack(fill="both", expand=True)
 
         # رنگ‌بندی هشدار
         self.tree.tag_configure(
@@ -178,16 +171,13 @@ class WarehouseTab(ScrollableFrame):
             card.grid(row=0, column=column, sticky="nsew",
                       padx=(0 if column == 3 else 6, 0))
 
-        # جدول
-        for i in self.tree.get_children():
-            self.tree.delete(i)
-
         search = self.search_var.get().strip()
         category = None if self.category_var.get() == "همه" else self.category_var.get()
 
         items = wh.list_items(search, category,
                                 low_stock_only=self.low_stock_var.get())
 
+        table_rows = []
         for item in items:
             qty = item["quantity"] or 0
             min_qty = item["min_quantity"] or 0
@@ -201,17 +191,20 @@ class WarehouseTab(ScrollableFrame):
             elif min_qty > 0 and qty <= min_qty:
                 tags = ("low",)
 
-            self.tree.insert("", "end", iid=str(item["id"]),
-                              values=(item["id"], item["name"],
-                                       item["category"] or "-",
-                                       f"{qty:,.2f}",
-                                       item["unit"] or "-",
-                                       f"{min_qty:,.2f}",
-                                       money_text(purchase),
-                                       money_text(item['sale_price'] or 0),
-                                       item["supplier"] or "-",
-                                       money_text(value)),
-                              tags=tags)
+            table_rows.append((
+                str(item["id"]),
+                (item["id"], item["name"],
+                 item["category"] or "-",
+                 f"{qty:,.2f}",
+                 item["unit"] or "-",
+                 f"{min_qty:,.2f}",
+                 money_text(purchase),
+                 money_text(item['sale_price'] or 0),
+                 item["supplier"] or "-",
+                 money_text(value)),
+                tags,
+            ))
+        self.tree.set_rows(table_rows)
 
     # ========================================================
     def _selected_id(self):
@@ -650,14 +643,11 @@ class TransactionsListDialog:
 
         cols = ("id", "date", "type", "qty", "price", "total",
                 "project", "supplier", "note")
-        tree = ttk.Treeview(self.win, columns=cols, show="headings", height=10)
+        headings = ["ID", "تاریخ", "نوع", "تعداد", "قیمت", "جمع",
+                    "پروژه", "تأمین‌کننده", "توضیح"]
+        tree = VirtualTreeview(self.win, columns=cols, headings=headings)
         self.tree = tree
 
-        headers = {
-            "id": "ID", "date": "تاریخ", "type": "نوع",
-            "qty": "تعداد", "price": "قیمت", "total": "جمع",
-            "project": "پروژه", "supplier": "تأمین‌کننده", "note": "توضیح",
-        }
         widths = {
             "id": 40, "date": 90, "type": 70, "qty": 70,
             "price": 90, "total": 100, "project": 130,
@@ -665,7 +655,6 @@ class TransactionsListDialog:
         }
 
         for c in cols:
-            tree.heading(c, text=headers[c])
             tree.column(c, width=widths[c],
                          anchor="w" if c in ("project", "supplier", "note")
                          else "center")
@@ -688,19 +677,22 @@ class TransactionsListDialog:
 
     def _load_rows(self):
         tree = self.tree
-        tree.delete(*tree.get_children())
+        table_rows = []
         for t in wh.list_transactions(item_id=self.item["id"]):
             t_type = "📥 ورود" if t["type"] == "in" else "📤 خروج"
-            tree.insert("", "end", values=(
-                t["id"], t["trans_date"] or "-",
-                t_type,
-                f"{t['quantity']:,.2f}",
-                money_text(t['unit_price'] or 0),
-                money_text(t['total_price'] or 0),
-                t["project_name"] or "-",
-                t["supplier"] or "-",
-                t["note"] or "-",
-            ), tags=(t["type"],))
+            table_rows.append((
+                str(t["id"]),
+                (t["id"], t["trans_date"] or "-",
+                 t_type,
+                 f"{t['quantity']:,.2f}",
+                 money_text(t['unit_price'] or 0),
+                 money_text(t['total_price'] or 0),
+                 t["project_name"] or "-",
+                 t["supplier"] or "-",
+                 t["note"] or "-"),
+                (t["type"],),
+            ))
+        tree.set_rows(table_rows)
 
     def _delete_selected(self):
         selection = self.tree.selection()

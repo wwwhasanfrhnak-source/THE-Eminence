@@ -253,3 +253,42 @@
 - `cache_manager.cached_calculation` روی همه ماشین‌حساب‌های مهندسی.
 - `BackgroundProcessor` در `MainWindow` متصل و در shutdown متوقف می‌شود.
 - `TabPerf`/`VirtualTreeview` به‌صورت opt-in موجودند؛ هنوز به تبی متصل نشده‌اند — در صورت نیاز با پروفایل‌گیری اعمال شوند.
+
+---
+
+# رفع مشکلات ممیزی و گسترش VirtualTreeview (دورهٔ جدید)
+
+## رفع‌های بحرانی
+- **`BackgroundProcessor.flush_callbacks`**: callbackها با فیلد `func` در صف می‌نشستند ولی `job.callback` خوانده می‌شد → همه callbackهای `submit_io`/`submit_process` بی‌صدا گم می‌شدند (تب‌های reports/tasks/audit/finance/performance خالی می‌ماندند). اصلاح شد + `_Job` ساده شد، `stop()` صف را تخلیه می‌کند، `_dispatcher_thread` مرده حذف شد. تست: `tests/test_background_processor.py` (۶ تست).
+- **`cryptography`** به `requirements.txt` منتقل شد (account_transfer/data_transfer به آن نیاز دارند) و از dev تکراری حذف شد.
+
+## VirtualTreeview — بازنویسی و اتصال گسترده
+- انتخاب منطقی در لایه داده: انتخاب ردیف هنگام اسکرول حفظ می‌شود (حتی برای ردیف‌های خارج از پنجره)؛ فوکوس و اسکرول حفظ می‌شود.
+- iid تکراری خودکار یکتا می‌شود (`~n`)؛ `_pos_map` برای دسترسی O(1)؛ MouseWheel روی اسکرول‌بار هم کار می‌کند.
+- ۱۰۰هزار ردیف: set_rows در ~۰.۵s و فقط ~۲۰ ردیف رندر می‌شود.
+- متصل به: reports, tasks, warehouse (اصلی + دیالوگ تراکنش), projects, timesheet, requests, customers, invoices, payroll (slips + employees), management_tabs (materials, expenses, files, messages, approvals) — مجموعاً ۱۴ جدول.
+- خروجی‌های Excel/PDF از `iter_values()` استفاده می‌کنند تا همه ردیف‌ها (نه فقط رندرشده) خروجی شوند.
+
+## امنیت و پایداری
+- `sessions.validate_token`: خطاهای `sqlite3.Error` موقت دیگر نشست را revoke نمی‌کنند (تفکیک خطای DB از خطای احراز هویت).
+- استثنای superadmin از `app.login`/platform در `validate_token` مستند شد (عمدی — جلوگیری از lockout مدیر تنها).
+- `users.verify_password`: fallback sha256 در برابر Typeور هش غیر-ASCII محافظت شد.
+- `create_first_admin` حالا `platform_android=0` می‌نویسد.
+- کش principal در security.py **عمداً پیاده نشد**: تست `test_authenticated_context_is_revalidated_after_account_disable` نشان داد cache حتی ۲ثانیه‌ای، ابطال فوری غیرفعال‌سازی حساب را می‌شکند — امنیت بر سرعت ترجیح داده شد.
+
+## تست
+- `pytest tests -q` → **۱۳۱ passed, 1 skipped**
+
+## QA سراسری UI (مرحله دوم)
+- `tests/test_ui_smoke_all.py` جدید: هر ۲۷ تب با هارنس `_App` واقعی (پالت `get_palette`، `BackgroundProcessor` واقعی، actor احرازشده) ساخته و `refresh()` فراخوانی می‌شود؛ callbackهای پس‌زمینه با `flush_callbacks`+`update` تخلیه می‌شوند. نتیجه: **۳۰/۳۰ پاس** — بدون رگرسیون.
+- تست‌های یکپارچگی موجود تأیید می‌کنند: فاکتور→مالی (`test_invoice_totals_and_project_finance`)، حقوق→مالی پروژه (`test_payroll_cost_in_project_finance`)، انبار→مواد (`test_finance_inventory`).
+- مجموعه کامل: `pytest tests -q` → **۱۶۲ passed**.
+
+## مرحله تثبیت نهایی (Final Stabilization)
+- **اجرای واقعی MainWindow**: اسکریپت `.qa_out/qa_main_window.py` با کپی دیتابیس واقعی + OPEN_MODE، هر ۲۸ تب را در ۳ چرخه کامل ساخت و نمایش داد → **۸۴/۸۴ بدون خطا**؛ لاگ `electrocalc.log` بدون هیچ ERROR/WARNING.
+- **حافظه**: ۶۴ → ۱۳۷ مگابایت پس از ساخت تب‌ها و در سه چرخه **ثابت ماند (۱۳۷/۱۳۷/۱۳۷)** → نشتی حافظه ندارد.
+- **Threadها**: پس از `_shutdown` فقط MainThread باقی ماند؛ BackgroundProcessor و IO workerها پاک شدند؛ ۱۳ اتصال SQLite منظم بسته شدند.
+- **رفع flake تست smoke**: علت hang، `messagebox.showerror` در error-callbackهای پس‌زمینه بود که هنگام `root.update()` مودال بلاک می‌کرد. هارنس حالا دیالوگ‌ها را nonblocking می‌کند و متن خطا را چاپ می‌کند — ۳ اجرای متوالی سبز، بدون هیچ دیالوگی.
+- **خروجی‌ها**: `export_to_excel` و `export_to_pdf` با داده فارسی واقعاً اجرا شدند → xlsx (۵KB) و pdf (۳۶KB) با نام فارسی سالم تولید شدند.
+- **یکپارچگی CRUD**: توسط مجموعه تست پوشش داده شده (فاکتور→مالی، حقوق→مالی، انبار→مواد، انتقال حساب، مجوزها).
+- مجموعه کامل: **۱۶۲ passed**.

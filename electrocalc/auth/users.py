@@ -60,8 +60,13 @@ def verify_password(stored_hash: str, password: str) -> bool:
             return False
     if stored_hash.startswith(f"{_PBKDF2_PREFIX}$"):
         return _verify_pbkdf2_sha256(password, stored_hash)
-    legacy = hashlib.sha256(password.encode("utf-8")).hexdigest()
-    return hmac.compare_digest(stored_hash, legacy)
+    try:
+        legacy = hashlib.sha256(password.encode("utf-8")).hexdigest()
+        # compare_digest روی str فقط ASCII می‌پذیرد؛ هش خراب/دست‌کاری‌شده
+        # نباید TypeError بدهد و ورود را بشکند.
+        return hmac.compare_digest(str(stored_hash), legacy)
+    except (TypeError, ValueError):
+        return False
 
 
 def needs_rehash(stored_hash: str) -> bool:
@@ -209,7 +214,7 @@ def create_first_admin(username: str, password: str, full_name: str = "") -> int
                 (username, password_hash, full_name, role, active,
                  account_status, platform_windows, platform_android,
                  is_superadmin, permissions_version, created_at, updated_at)
-            VALUES (?, ?, ?, 'admin', 1, 'active', 1, 1, 1, 1, ?, ?)
+            VALUES (?, ?, ?, 'admin', 1, 'active', 1, 0, 1, 1, ?, ?)
             """,
             (username, hash_password(password), full_name.strip(), now, now),
         )

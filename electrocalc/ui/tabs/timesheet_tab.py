@@ -13,6 +13,7 @@ from electrocalc.core import timer as timer_module
 from electrocalc.ui.design_system import fit_dialog, icon_button, pill_button
 from electrocalc.ui.premium_components import PageHeader, harmonize_dialog
 from electrocalc.ui.scrollable_frame import ScrollableFrame
+from electrocalc.ui.virtual_treeview import VirtualTreeview
 
 
 STATUS_FA = {"pending": "در انتظار", "approved": "تأیید شده",
@@ -89,20 +90,20 @@ class TimesheetTab(ScrollableFrame):
                     "hours", "status")
 
         self.cols = cols
-        self.tree = ttk.Treeview(parent, columns=cols, show="headings", height=15)
-
         headers = {
             "id": "ID", "username": "مهندس", "project": "پروژه",
             "date": "تاریخ", "start": "ورود", "end": "خروج",
             "hours": "ساعت", "status": "وضعیت",
         }
+        headings = [headers[c] for c in cols]
+        self.tree = VirtualTreeview(parent, columns=cols, headings=headings)
+
         widths = {
             "id": 45, "username": 100, "project": 140, "date": 90,
             "start": 65, "end": 65, "hours": 65, "status": 90,
         }
 
         for c in cols:
-            self.tree.heading(c, text=headers[c])
             self.tree.column(c, width=widths[c],
                               anchor="w" if c in ("project", "username")
                               else "center")
@@ -110,9 +111,6 @@ class TimesheetTab(ScrollableFrame):
         self.tree.pack(fill="both", expand=True)
 
     def refresh(self):
-        for i in self.tree.get_children():
-            self.tree.delete(i)
-
         username = None
         show_all = self._can_see_all()
         if show_all:
@@ -126,6 +124,7 @@ class TimesheetTab(ScrollableFrame):
         rows = mgmt.list_timesheets(username=username)
 
         total_hours = 0.0
+        table_rows = []
         for t in rows:
             total_hours += t["hours"] or 0
             status_fa = STATUS_FA.get(t["status"], t["status"])
@@ -141,7 +140,8 @@ class TimesheetTab(ScrollableFrame):
                           t["end_time"] or "-", f"{t['hours']:.2f}",
                           status_fa)
 
-            self.tree.insert("", "end", values=values)
+            table_rows.append((str(t["id"]), values))
+        self.tree.set_rows(table_rows)
 
         self.summary_var.set(
             f"📊  مجموع: {total_hours:,.2f} ساعت   |   تعداد ردیف: {len(rows)}")
@@ -214,8 +214,7 @@ class TimesheetTab(ScrollableFrame):
             start = 1
 
         rows = []
-        for item in self.tree.get_children():
-            vals = self.tree.item(item, "values")
+        for vals in self.tree.iter_values():
             rows.append(tuple(vals[start:]))
         return headers, rows
 

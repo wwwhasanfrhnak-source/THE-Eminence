@@ -5,8 +5,8 @@
 قفل نشود. عملیات I/O-bound (دیتابیس، فایل، شبکه) در
 ``ThreadPoolExecutor`` اجرا می‌شوند.
 
-همه唤起‌ها از طریق callback security-safe درmain thread اجرا می‌گردند
-(message queue + root.after) تا با Tkinter هم‌سو باشد.
+همهٔ callbackها از طریق صف پیام + ``root.after`` روی رشتهٔ اصلی
+(Tkinter main thread) اجرا می‌گردند تا با Tkinter هم‌سو باشد.
 """
 
 from __future__ import annotations
@@ -35,16 +35,14 @@ def _with_security_context(func: Callable[..., Any]) -> Callable[..., Any]:
 
 @dataclass
 class _Job:
-    """یک وظیفهٔ معلق در صف'arrière.”"""
+    """یک callback معلق که باید روی رشتهٔ اصلی (Tkinter) اجرا شود."""
     func: Callable[..., Any]
     args: tuple[Any, ...] = field(default_factory=tuple)
     kwargs: dict[str, Any] = field(default_factory=dict)
-    callback: Optional[Callable[[Any], None]] = None
-    error_callback: Optional[Callable[[Exception], None]] = None
 
 
 class BackgroundProcessor:
-    """مدirerيت اجرای وظایف پس‌زمینه.
+    """مدیریت اجرای وظایف پس‌زمینه.
 
     * ``process_pool`` → محاسبات عددی سنگین (فرمول‌های برق، RLC، موتور و…)
     * ``io_pool`` → خواندن/نوشتن دیتابیس، فایل، خروجی PDF/Excel، بکاپ
@@ -70,7 +68,6 @@ class BackgroundProcessor:
         )
 
         self._callback_queue: queue.Queue[_Job] = queue.Queue()
-        self._dispatcher_thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
         self._started = False
 
@@ -96,8 +93,18 @@ class BackgroundProcessor:
         self._stop_event.set()
         self.process_pool.shutdown(wait=wait)
         self.io_pool.shutdown(wait=wait)
+        # callbackهای معلق پس از توقف اجرا نمی‌شوند.
+        self._drain_callback_queue()
         self._started = False
         log.info("BackgroundProcessor متوقف شد.")
+
+    def _drain_callback_queue(self) -> None:
+        """خالی کردن صف callback بدون اجرا (در shutdown)."""
+        while True:
+            try:
+                self._callback_queue.get_nowait()
+            except queue.Empty:
+                break
 
     # ------------------------------------------------------------------
     # Submit API
@@ -164,11 +171,16 @@ class BackgroundProcessor:
     # Tkinter integration helper
     # ------------------------------------------------------------------
     def flush_callbacks(self, tk_root: Any) -> None:
-        """تمام callbackهای معلق را در صفunsafe اجرا می‌کند.
+        """تمام callbackهای معلق را روی رشتهٔ اصلی اجرا می‌کند.
 
         این متد باید به صورت دوره‌ای (مثلاً هر ۱۰۰ms) از طریق
         ``tk_root.after`` فراخوانی شود تا نتایج پس‌زمینه به UI برسد.
+        فراخوانی روی رشتهٔ اصلی انجام می‌شود چون flush_callbacks از
+        داخل حلقهٔ Tk (root.after) صدا زده می‌شود.
         """
+        if self._stop_event.is_set():
+            self._drain_callback_queue()
+            return
         processed = 0
         while processed < 200:
             try:
@@ -176,9 +188,9 @@ class BackgroundProcessor:
             except queue.Empty:
                 break
             try:
-                if job.callback is not None:
-                    job.callback(*job.args, **job.kwargs)
+                job.func(*job.args, **job.kwargs)
             except Exception as exc:  # noqa: BLE001
                 log.error("خطا در اجرای callback پس‌زمینه: %s", exc)
             processed += 1
+        # اگر هنوز job مانده، در فراخوانی بعدی ادامه می‌دهیم (after بعدی).
 

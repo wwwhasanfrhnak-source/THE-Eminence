@@ -12,6 +12,7 @@ from electrocalc.ui.scrollable_frame import ScrollableFrame
 from electrocalc.ui.premium_components import (
     PageHeader, harmonize_dialog, money_text,
 )
+from electrocalc.ui.virtual_treeview import VirtualTreeview
 
 
 STATUS_FA = {"pending": "در انتظار", "approved": "تأیید شده",
@@ -220,29 +221,32 @@ class MaterialsTab(ScrollableFrame):
         icon_button(bar, "refresh", self.refresh).pack(side="left")
 
         cols = ("id", "project", "name", "qty", "unit", "total", "status")
-        self.tree = ttk.Treeview(parent, columns=cols, show="headings", height=12)
-        for k, t, w in [("id", "ID", 45), ("project", "پروژه", 130),
-                        ("name", "نام", 180), ("qty", "تعداد", 70),
-                        ("unit", "واحد", 60), ("total", "مبلغ", 100),
-                        ("status", "وضعیت", 100)]:
-            self.tree.heading(k, text=t)
-            self.tree.column(k, width=w, anchor="center" if k != "name" and k != "project" else "w")
+        self.tree = VirtualTreeview(
+            parent, columns=cols,
+            headings=["ID", "پروژه", "نام", "تعداد", "واحد", "مبلغ", "وضعیت"])
+        for k, w in [("id", 45), ("project", 130), ("name", 180),
+                     ("qty", 70), ("unit", 60), ("total", 100),
+                     ("status", 100)]:
+            self.tree.column(k, width=w,
+                             anchor="center" if k not in ("name", "project") else "w")
         self.tree.pack(fill="both", expand=True)
 
     def refresh(self):
-        for i in self.tree.get_children():
-            self.tree.delete(i)
         u = None
         if not self._can_see_all() and self.app.current_user:
             u = self.app.current_user["username"]
         self._rows = {}
+        table_rows = []
         for m in mgmt.list_materials(created_by=u):
             self._rows[m["id"]] = dict(m)
-            self.tree.insert("", "end", values=(
-                m["id"], m["project_name"] or "-", m["name"],
-                f"{m['quantity']:.2f}", m["unit"] or "-",
-                money_text(m['total_price']),
-                STATUS_FA.get(m["status"], m["status"])))
+            table_rows.append((
+                str(m["id"]),
+                (m["id"], m["project_name"] or "-", m["name"],
+                 f"{m['quantity']:.2f}", m["unit"] or "-",
+                 money_text(m['total_price']),
+                 STATUS_FA.get(m["status"], m["status"])),
+            ))
+        self.tree.set_rows(table_rows)
 
     def _selected_id(self):
         s = self.tree.selection()
@@ -374,29 +378,32 @@ class ExpensesTab(ScrollableFrame):
         icon_button(bar, "refresh", self.refresh).pack(side="left")
 
         cols = ("id", "project", "title", "amount", "category", "date", "status")
-        self.tree = ttk.Treeview(parent, columns=cols, show="headings", height=12)
-        for k, t, w in [("id", "ID", 45), ("project", "پروژه", 130),
-                        ("title", "عنوان", 180), ("amount", "مبلغ", 100),
-                        ("category", "دسته", 100), ("date", "تاریخ", 100),
-                        ("status", "وضعیت", 100)]:
-            self.tree.heading(k, text=t)
-            self.tree.column(k, width=w, anchor="center" if k != "title" and k != "project" else "w")
+        self.tree = VirtualTreeview(
+            parent, columns=cols,
+            headings=["ID", "پروژه", "عنوان", "مبلغ", "دسته", "تاریخ", "وضعیت"])
+        for k, w in [("id", 45), ("project", 130), ("title", 180),
+                     ("amount", 100), ("category", 100), ("date", 100),
+                     ("status", 100)]:
+            self.tree.column(k, width=w,
+                             anchor="center" if k not in ("title", "project") else "w")
         self.tree.pack(fill="both", expand=True)
 
     def refresh(self):
-        for i in self.tree.get_children():
-            self.tree.delete(i)
         u = None
         if not self._can_see_all() and self.app.current_user:
             u = self.app.current_user["username"]
         self._rows = {}
+        table_rows = []
         for e in mgmt.list_expenses(created_by=u):
             self._rows[e["id"]] = dict(e)
-            self.tree.insert("", "end", values=(
-                e["id"], e["project_name"] or "-", e["title"],
-                money_text(e['amount']), e["category"] or "-",
-                e["expense_date"] or "-",
-                STATUS_FA.get(e["status"], e["status"])))
+            table_rows.append((
+                str(e["id"]),
+                (e["id"], e["project_name"] or "-", e["title"],
+                 money_text(e['amount']), e["category"] or "-",
+                 e["expense_date"] or "-",
+                 STATUS_FA.get(e["status"], e["status"])),
+            ))
+        self.tree.set_rows(table_rows)
 
     def _selected_id(self):
         s = self.tree.selection()
@@ -525,27 +532,30 @@ class FilesTab(ScrollableFrame):
         icon_button(bar, "refresh", self.refresh).pack(side="left", padx=8)
 
         cols = ("id", "project", "title", "uploaded_by", "uploaded_at")
-        self.tree = ttk.Treeview(parent, columns=cols, show="headings", height=12)
-        for k, t, w in [("id", "ID", 45), ("project", "پروژه", 140),
-                        ("title", "عنوان", 220), ("uploaded_by", "آپلودکننده", 120),
-                        ("uploaded_at", "تاریخ", 140)]:
-            self.tree.heading(k, text=t)
-            self.tree.column(k, width=w, anchor="center" if k != "title" and k != "project" else "w")
+        self.tree = VirtualTreeview(
+            parent, columns=cols,
+            headings=["ID", "پروژه", "عنوان", "آپلودکننده", "تاریخ"])
+        for k, w in [("id", 45), ("project", 140), ("title", 220),
+                     ("uploaded_by", 120), ("uploaded_at", 140)]:
+            self.tree.column(k, width=w,
+                             anchor="center" if k not in ("title", "project") else "w")
         self.tree.pack(fill="both", expand=True)
 
     def refresh(self):
-        for i in self.tree.get_children():
-            self.tree.delete(i)
         u = None
         if not self._can_see_all() and self.app.current_user:
             u = self.app.current_user["username"]
         self._rows = {}
+        table_rows = []
         for f in mgmt.list_files(uploaded_by=u):
             self._rows[f["id"]] = dict(f)
-            self.tree.insert("", "end", values=(
-                f["id"], f["project_name"] or "-", f["title"],
-                f["uploaded_by"] or "-",
-                (f["uploaded_at"] or "")[:16].replace("T", " ")))
+            table_rows.append((
+                str(f["id"]),
+                (f["id"], f["project_name"] or "-", f["title"],
+                 f["uploaded_by"] or "-",
+                 (f["uploaded_at"] or "")[:16].replace("T", " ")),
+            ))
+        self.tree.set_rows(table_rows)
 
     def _selected_id(self):
         s = self.tree.selection()
@@ -688,22 +698,22 @@ class MessagesTab(ScrollableFrame):
                         command=self.refresh).pack(side="left", padx=8)
 
         cols = ("id", "from_to", "subject", "date", "read")
-        self.tree = ttk.Treeview(parent, columns=cols, show="headings", height=12)
-        for k, t, w in [("id", "ID", 45), ("from_to", "از / به", 150),
-                        ("subject", "موضوع", 250), ("date", "تاریخ", 140),
-                        ("read", "وضعیت", 100)]:
-            self.tree.heading(k, text=t)
+        self.tree = VirtualTreeview(
+            parent, columns=cols,
+            headings=["ID", "از / به", "موضوع", "تاریخ", "وضعیت"])
+        for k, w in [("id", 45), ("from_to", 150), ("subject", 250),
+                     ("date", 140), ("read", 100)]:
             self.tree.column(k, width=w, anchor="center" if k != "subject" else "w")
         self.tree.bind("<Double-1>", lambda e: self._open())
         self.tree.pack(fill="both", expand=True)
 
     def refresh(self):
-        for i in self.tree.get_children():
-            self.tree.delete(i)
         if not self.app.current_user:
+            self.tree.set_rows(())
             return
         me = self.app.current_user["username"]
         box = self.box_var.get()
+        table_rows = []
         for m in mgmt.list_messages(me, box):
             if box == "inbox":
                 ft = f"از: {m['sender']}"
@@ -711,9 +721,12 @@ class MessagesTab(ScrollableFrame):
             else:
                 ft = f"به: {m['receiver']}"
                 read = "-"
-            self.tree.insert("", "end", values=(
-                m["id"], ft, m["subject"] or "-",
-                (m["sent_at"] or "")[:16].replace("T", " "), read))
+            table_rows.append((
+                str(m["id"]),
+                (m["id"], ft, m["subject"] or "-",
+                 (m["sent_at"] or "")[:16].replace("T", " "), read),
+            ))
+        self.tree.set_rows(table_rows)
 
     def _selected_id(self):
         s = self.tree.selection()
@@ -778,22 +791,24 @@ class ApprovalsTab(ScrollableFrame):
         icon_button(bar, "refresh", self.refresh).pack(side="left")
 
         cols = ("type", "title", "who", "date", "project")
-        self.tree = ttk.Treeview(parent, columns=cols, show="headings", height=15)
-        for k, t, w in [("type", "نوع", 100), ("title", "عنوان", 220),
-                        ("who", "ثبت‌کننده", 120), ("date", "تاریخ", 110),
-                        ("project", "پروژه", 160)]:
-            self.tree.heading(k, text=t)
-            self.tree.column(k, width=w, anchor="center" if k != "title" and k != "project" else "w")
+        self.tree = VirtualTreeview(
+            parent, columns=cols,
+            headings=["نوع", "عنوان", "ثبت‌کننده", "تاریخ", "پروژه"])
+        for k, w in [("type", 100), ("title", 220), ("who", 120),
+                     ("date", 110), ("project", 160)]:
+            self.tree.column(k, width=w,
+                             anchor="center" if k not in ("title", "project") else "w")
         self.tree.pack(fill="both", expand=True)
 
     def refresh(self):
-        for i in self.tree.get_children():
-            self.tree.delete(i)
         self._items = mgmt.list_pending_for_approval()
-        for idx, it in enumerate(self._items):
-            self.tree.insert("", "end", iid=str(idx), values=(
-                it["type"], it["title"], it["who"] or "-",
-                it["date"] or "-", it["project"] or "-"))
+        table_rows = [
+            (str(idx),
+             (it["type"], it["title"], it["who"] or "-",
+              it["date"] or "-", it["project"] or "-"))
+            for idx, it in enumerate(self._items)
+        ]
+        self.tree.set_rows(table_rows)
 
     def _selected_item(self):
         s = self.tree.selection()

@@ -15,6 +15,7 @@ from electrocalc.ui.premium_components import (
     money_text,
 )
 from electrocalc.ui.scrollable_frame import ScrollableFrame
+from electrocalc.ui.virtual_treeview import VirtualTreeview
 
 
 class PayrollTab(ScrollableFrame):
@@ -186,8 +187,6 @@ class PayrollTab(ScrollableFrame):
             "overtime_hours", "gross_salary", "employee_insurance", "tax_amount",
             "total_deductions", "net_salary", "status"
         )
-        self.slips_tree = ttk.Treeview(table_card, columns=cols, show="headings", height=12)
-
         headings = {
             "personnel_code": "کد پرسنلی",
             "full_name": "نام پرسنل",
@@ -201,14 +200,14 @@ class PayrollTab(ScrollableFrame):
             "net_salary": "خالص پرداختی",
             "status": "وضعیت",
         }
+        self.slips_tree = VirtualTreeview(
+            table_card, columns=cols,
+            headings=[headings[c] for c in cols])
+
         for c, h in headings.items():
-            self.slips_tree.heading(c, text=h)
             w = 120 if "salary" in c or "deduction" in c or "gross" in c or "net" in c or "insurance" in c else 95
             self.slips_tree.column(c, width=w, anchor="center")
 
-        scroll_y = ttk.Scrollbar(table_card, orient="vertical", command=self.slips_tree.yview)
-        self.slips_tree.configure(yscrollcommand=scroll_y.set)
-        scroll_y.pack(side="left", fill="y")
         self.slips_tree.pack(fill="both", expand=True, padx=8, pady=8)
 
         # منوی کلیک راست یا دو کلیک برای چاپ فیش
@@ -269,25 +268,14 @@ class PayrollTab(ScrollableFrame):
         table_card.pack(fill="both", expand=True)
 
         cols = ("id", "personnel_code", "full_name", "job_title", "department", "base_salary", "phone", "status")
-        self.emp_tree = ttk.Treeview(table_card, columns=cols, show="headings", height=14)
+        self.emp_tree = VirtualTreeview(
+            table_card, columns=cols,
+            headings=["شناسه", "کد پرسنلی", "نام و خانوادگی", "سمت شغلی",
+                      "بخش/واحد", "حقوق پایه", "شماره تماس", "وضعیت"])
 
-        headings = {
-            "id": "شناسه",
-            "personnel_code": "کد پرسنلی",
-            "full_name": "نام و خانوادگی",
-            "job_title": "سمت شغلی",
-            "department": "بخش/واحد",
-            "base_salary": "حقوق پایه",
-            "phone": "شماره تماس",
-            "status": "وضعیت",
-        }
-        for c, h in headings.items():
-            self.emp_tree.heading(c, text=h)
+        for c in cols:
             self.emp_tree.column(c, width=110, anchor="center")
 
-        scroll_y = ttk.Scrollbar(table_card, orient="vertical", command=self.emp_tree.yview)
-        self.emp_tree.configure(yscrollcommand=scroll_y.set)
-        scroll_y.pack(side="left", fill="y")
         self.emp_tree.pack(fill="both", expand=True, padx=8, pady=8)
 
     # ====================================================
@@ -1085,8 +1073,7 @@ class PayrollTab(ScrollableFrame):
         else:
             self.run_combo_var.set("")
             self.selected_run_id = None
-            for item in self.slips_tree.get_children():
-                self.slips_tree.delete(item)
+            self.slips_tree.set_rows(())
 
     def _on_run_selected(self, event=None):
         lbl = self.run_combo_var.get()
@@ -1095,52 +1082,47 @@ class PayrollTab(ScrollableFrame):
             self._refresh_slips_table()
 
     def _refresh_slips_table(self):
-        for item in self.slips_tree.get_children():
-            self.slips_tree.delete(item)
-
         if not self.selected_run_id:
+            self.slips_tree.set_rows(())
             return
 
         slips = pr.list_slips_for_run(self.selected_run_id, user=self.current_user)
-        for s in slips:
-            self.slips_tree.insert(
-                "", "end", iid=str(s["id"]),
-                values=(
-                    s["personnel_code"],
-                    s["full_name"],
-                    money_text(s['base_salary']),
-                    s["worked_days"],
-                    s["overtime_hours"],
-                    money_text(s['gross_salary']),
-                    money_text(s['employee_insurance']),
-                    money_text(s['tax_amount']),
-                    money_text(s['total_deductions']),
-                    money_text(s['net_salary']),
-                    s.get("status", "پیش‌نویس"),
-                ),
-            )
+        table_rows = [
+            (str(s["id"]),
+             (s["personnel_code"],
+              s["full_name"],
+              money_text(s['base_salary']),
+              s["worked_days"],
+              s["overtime_hours"],
+              money_text(s['gross_salary']),
+              money_text(s['employee_insurance']),
+              money_text(s['tax_amount']),
+              money_text(s['total_deductions']),
+              money_text(s['net_salary']),
+              s.get("status", "پیش‌نویس"),
+             ))
+            for s in slips
+        ]
+        self.slips_tree.set_rows(table_rows)
 
     def _refresh_employees(self):
-        for item in self.emp_tree.get_children():
-            self.emp_tree.delete(item)
-
         search = self.emp_search_var.get().strip() if hasattr(self, "emp_search_var") else ""
         employees = pr.list_employees(search=search, user=self.current_user)
 
-        for e in employees:
-            self.emp_tree.insert(
-                "", "end", iid=str(e["id"]),
-                values=(
-                    e["id"],
-                    e["personnel_code"],
-                    e["full_name"],
-                    e.get("job_title", "—"),
-                    e.get("department", "—"),
-                    money_text(e.get('base_salary', 0)),
-                    e.get("phone", "—") or "—",
-                    "فعال" if e.get("status") == "active" else "غیرفعال",
-                ),
-            )
+        table_rows = [
+            (str(e["id"]),
+             (e["id"],
+              e["personnel_code"],
+              e["full_name"],
+              e.get("job_title", "—"),
+              e.get("department", "—"),
+              money_text(e.get('base_salary', 0)),
+              e.get("phone", "—") or "—",
+              "فعال" if e.get("status") == "active" else "غیرفعال",
+             ))
+            for e in employees
+        ]
+        self.emp_tree.set_rows(table_rows)
 
     def _can(self, permission):
         checker = getattr(self.app, "has_permission", None)
