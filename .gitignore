@@ -32,3 +32,22 @@ archive/
 *.db-shm
 .qa_out/
 android_stage/
+
+# test/QA scratch databases and temp dirs
+.tmp*/
+.qa_out/
+sync_test/
+
+# private keys and certificates must never be committed
+*.pem
+*.key
+*.p12
+*.pfx
+
+# runtime user data (per-user prefs written next to the app)
+pinned_tabs.json
+
+# stray build/test artifacts
+/dist-clean/
+/*.log
+/smoke.zip

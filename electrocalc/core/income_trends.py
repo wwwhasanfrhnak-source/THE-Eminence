@@ -30,11 +30,10 @@ def _period_bounds(today):
 
 
 def get_income_trends(today=None):
-    """Adapter for the Qt dashboard charts.
+    """Weekly/monthly income series for chart dashboards.
 
-    ``main_qt.py`` expects weekly/monthly series with a single ``values``
-    list. Reuse the read-only invoice aggregation so the Qt window and the
-    Tk dashboard report the same numbers.
+    Produces series with a single ``values`` list. Reuses the read-only
+    invoice aggregation so every dashboard reports the same numbers.
     """
     data = get_financial_dashboard(today=today)
     trends = {}

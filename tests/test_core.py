@@ -92,8 +92,8 @@ def test_ampacity_max_power():
         math.sqrt(3) * 380 * 24 * 0.9)
 
 
-def test_income_trends_adapter_for_qt_dashboard():
-    """main_qt expects weekly/monthly series with a single ``values`` list."""
+def test_income_trends_adapter_for_chart_dashboards():
+    """Income trends expose weekly/monthly series with a ``values`` list."""
     trends = income_trends.get_income_trends()
     assert set(trends) == {"weekly", "monthly"}
     for key in ("weekly", "monthly"):

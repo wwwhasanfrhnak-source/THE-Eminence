@@ -9,8 +9,8 @@ boundaries.
 - Windows release configuration (`ElectroCalc.spec`) launches `main.py`, which
   initializes the SQLite database and opens the Tk/CustomTkinter login and
   main windows.
-- `main_qt.py` is a separate PySide6 dashboard and is not included in that
-  release configuration.
+- `main_qt.py` (experimental PySide6 dashboard) was removed from the
+  repository; the Windows release is Tk/CustomTkinter only.
 
 The project is Windows-only. The former Android app (`mobile_app/`), the LAN
 sync listener/client (`electrocalc/core/lan_sync.py`,
