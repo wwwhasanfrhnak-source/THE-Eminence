@@ -112,6 +112,8 @@ class UsersTab(ScrollableFrame):
                    command=self._open_sessions).pack(side="right", padx=3)
         ttk.Button(secondary, text="📤 خروجی حساب",
                    command=self._export_account).pack(side="right", padx=3)
+        ttk.Button(secondary, text="دستگاه‌های ECACC",
+                   command=self._open_ecacc_devices).pack(side="right", padx=3)
         ttk.Button(secondary, text="فعالیت کاربر",
                    command=self._open_activity).pack(side="right", padx=3)
         ttk.Button(secondary, text="ویرایش مجوزها",
@@ -377,6 +379,10 @@ class UsersTab(ScrollableFrame):
         )
         if not path:
             return
+        opts = self._ask_export_options()
+        if opts is None:
+            return
+        account_mode, target_device_id, expires_at = opts
         passphrase = simpledialog.askstring(
             "گذرواژه فایل",
             "یک گذرواژه برای رمزنگاری فایل حساب انتخاب کنید\n"
@@ -394,17 +400,104 @@ class UsersTab(ScrollableFrame):
             return
         try:
             from electrocalc.core import account_transfer
-            account_transfer.export_account(username, passphrase, path)
+            account_transfer.export_account(
+                username, passphrase, path,
+                target_device_id=target_device_id,
+                account_mode=account_mode,
+                expires_at=expires_at,
+                issuer_username=(self._actor() or {}).get(
+                    "username", "admin"))
         except Exception as exc:
             messagebox.showerror("خروجی حساب", str(exc),
                                  parent=self.winfo_toplevel())
             return
+        mode_fa = {"standard": "عادی", "device": "مقید به دستگاه",
+                   "org": "سازمانی"}[account_mode]
+        extra = (f"\n\nحالت حساب: {mode_fa}"
+                 + (f"\nدستگاه مقصد: {target_device_id}"
+                    if target_device_id else ""))
         messagebox.showinfo(
             "خروجی حساب",
-            f"فایل حساب «{username}» ساخته شد:\n{path}\n\n"
+            f"فایل حساب «{username}» ساخته شد:\n{path}{extra}\n\n"
             "این فایل را از راه دور (تلگرام، ایمیل و…) برای کاربر بفرستید "
             "و گذرواژه فایل را جداگانه به او اطلاع دهید.",
             parent=self.winfo_toplevel())
+
+    def _ask_export_options(self):
+        """دیالوگ انتخاب حالت حساب، Device ID مقصد و انقضای اختیاری."""
+        from tkinter import simpledialog  # noqa: F401
+        win = tk.Toplevel(self.winfo_toplevel())
+        win.title("گزینه‌های فایل حساب")
+        win.transient(self.winfo_toplevel())
+        win.grab_set()
+        p = self.palette if hasattr(self, "palette") else {}
+        bg = p.get("bg", "#F4F6FB") if isinstance(p, dict) else "#F4F6FB"
+        result = {"mode": "device", "device": "", "expires": ""}
+
+        tk.Label(win, text="حالت حساب:", bg=bg).grid(
+            row=0, column=0, sticky="e", padx=10, pady=8)
+        mode_var = tk.StringVar(value="مقید به دستگاه")
+        mode_box = ttk.Combobox(
+            win, textvariable=mode_var, state="readonly", width=22,
+            values=["عادی (بدون قفل دستگاه)", "مقید به دستگاه",
+                    "سازمانی (مدیریت دستگاه)"])
+        mode_box.grid(row=0, column=1, padx=10, pady=8)
+
+        tk.Label(win, text="Device ID مقصد:\n(EC-… از کاربر بگیرید)",
+                 bg=bg, justify="right").grid(
+            row=1, column=0, sticky="e", padx=10, pady=8)
+        device_var = tk.StringVar()
+        ttk.Entry(win, textvariable=device_var, width=30).grid(
+            row=1, column=1, padx=10, pady=8)
+
+        tk.Label(win, text="تاریخ انقضا (اختیاری):\nYYYY-MM-DD", bg=bg,
+                 justify="right").grid(
+            row=2, column=0, sticky="e", padx=10, pady=8)
+        expires_var = tk.StringVar()
+        ttk.Entry(win, textvariable=expires_var, width=30).grid(
+            row=2, column=1, padx=10, pady=8)
+
+        def _ok():
+            mode_fa = mode_var.get()
+            result["mode"] = ("standard" if mode_fa.startswith("عادی")
+                              else "org" if mode_fa.startswith("سازمانی")
+                              else "device")
+            result["device"] = device_var.get().strip()
+            result["expires"] = expires_var.get().strip()
+            win.destroy()
+
+        def _cancel():
+            win.destroy()
+            result["mode"] = None
+
+        btns = tk.Frame(win, bg=bg)
+        btns.grid(row=3, column=0, columnspan=2, pady=12)
+        ttk.Button(btns, text="ساخت فایل", command=_ok).pack(
+            side="right", padx=6)
+        ttk.Button(btns, text="انصراف", command=_cancel).pack(
+            side="right", padx=6)
+        win.protocol("WM_DELETE_WINDOW", _cancel)
+        self.winfo_toplevel().wait_window(win)
+        if result["mode"] is None:
+            return None
+        if result["mode"] in ("device", "org") and not result["device"]:
+            messagebox.showerror(
+                "Device ID",
+                "برای حساب مقید به دستگاه، Device ID مقصد الزامی است.",
+                parent=self.winfo_toplevel())
+            return None
+        if result["expires"]:
+            try:
+                from datetime import datetime as _dt
+                exp = _dt.fromisoformat(result["expires"])
+                result["expires"] = exp.isoformat()
+            except ValueError:
+                messagebox.showerror(
+                    "تاریخ انقضا", "فرمت تاریخ باید YYYY-MM-DD باشد.",
+                    parent=self.winfo_toplevel())
+                return None
+        return result["mode"], result["device"] or None, \
+            result["expires"] or None
 
     def _actor(self):
         return security.current_actor() or getattr(
@@ -503,6 +596,109 @@ class UsersTab(ScrollableFrame):
             return
         dlg = ActivityDialog(self.winfo_toplevel(), username)
         self.wait_window(dlg.win)
+
+    def _open_ecacc_devices(self):
+        """فعال‌سازی‌های دستگاه ECACC و فایل‌های مصرف‌شده کاربر."""
+        username = self._selected_username()
+        if not username:
+            return
+        try:
+            security.require("users.sessions")
+        except PermissionError as exc:
+            messagebox.showerror("عدم دسترسی", str(exc),
+                                 parent=self.winfo_toplevel())
+            return
+        from electrocalc.core import account_transfer
+        p = self.palette if hasattr(self, "palette") else active_palette()
+        win = tk.Toplevel(self.winfo_toplevel())
+        win.title(f"دستگاه‌های ECACC — {username}")
+        win.transient(self.winfo_toplevel())
+        win.grab_set()
+        fit_dialog(win, 760, 480, self.winfo_toplevel())
+
+        nb = ttk.Notebook(win)
+        nb.pack(fill="both", expand=True, padx=10, pady=10)
+
+        act_frame = tk.Frame(nb)
+        nb.add(act_frame, text="  فعال‌سازی‌ها  ")
+        cols = ("device", "mode", "file", "status", "activated", "revoked")
+        act_tree = ttk.Treeview(
+            act_frame, columns=cols, show="headings", height=12)
+        for c, h, w in [("device", "Device ID", 200), ("mode", "حالت", 80),
+                        ("file", "فایل", 120), ("status", "وضعیت", 80),
+                        ("activated", "فعال‌سازی", 140),
+                        ("revoked", "لغو", 140)]:
+            act_tree.heading(c, text=h)
+            act_tree.column(c, width=w, anchor="center")
+        act_tree.pack(fill="both", expand=True, padx=6, pady=6)
+        self._ecacc_act_rows = {}
+
+        cons_frame = tk.Frame(nb)
+        nb.add(cons_frame, text="  فایل‌های مصرف‌شده  ")
+        ccols = ("file", "device", "issuer", "mode", "consumed")
+        cons_tree = ttk.Treeview(
+            cons_frame, columns=ccols, show="headings", height=12)
+        for c, h, w in [("file", "File ID", 220), ("device", "Device ID", 180),
+                        ("issuer", "صادرکننده", 100), ("mode", "حالت", 80),
+                        ("consumed", "زمان مصرف", 140)]:
+            cons_tree.heading(c, text=h)
+            cons_tree.column(c, width=w, anchor="center")
+        cons_tree.pack(fill="both", expand=True, padx=6, pady=6)
+
+        bar = tk.Frame(win)
+        bar.pack(fill="x", padx=10, pady=(0, 10))
+
+        def _refresh():
+            for i in act_tree.get_children():
+                act_tree.delete(i)
+            self._ecacc_act_rows = {}
+            mode_fa = {"device": "مقید", "org": "سازمانی", "standard": "عادی"}
+            status_fa = {"active": "فعال", "revoked": "لغوشده"}
+            for a in account_transfer.list_activations(username=username):
+                iid = str(a["id"])
+                self._ecacc_act_rows[iid] = a
+                act_tree.insert("", "end", iid=iid, values=(
+                    a["device_id"], mode_fa.get(a["account_mode"], "—"),
+                    (a["file_id"] or "—")[:12],
+                    status_fa.get(a["status"], a["status"]),
+                    (a["activated_at"] or "")[:16].replace("T", " "),
+                    (a["revoked_at"] or "—")[:16].replace("T", " "),
+                ))
+            for i in cons_tree.get_children():
+                cons_tree.delete(i)
+            for f in account_transfer.list_consumed_files(username=username):
+                cons_tree.insert("", "end", values=(
+                    (f["file_id"] or "—")[:16], f["device_id"],
+                    f["issuer"] or "—",
+                    {"device": "مقید", "org": "سازمانی"}.get(
+                        f["account_mode"], "عادی"),
+                    (f["consumed_at"] or "")[:16].replace("T", " "),
+                ))
+
+        def _revoke():
+            sel = act_tree.selection()
+            if not sel:
+                messagebox.showwarning("انتخاب", "یک فعال‌سازی انتخاب کنید.",
+                                       parent=win)
+                return
+            act = self._ecacc_act_rows.get(sel[0])
+            if not act or act["status"] != "active":
+                return
+            actor = (security.current_actor() or {})
+            if messagebox.askyesno(
+                    "لغو فعال‌سازی",
+                    f"فعال‌سازی دستگاه «{act['device_id']}» برای "
+                    f"«{username}» لغو شود؟ ورود بعدی از این دستگاه "
+                    "مسدود می‌شود.", parent=win):
+                account_transfer.revoke_activation(
+                    act["id"], revoked_by=actor.get("username", "admin"))
+                self.refresh()
+                _refresh()
+
+        ttk.Button(bar, text="لغو فعال‌سازی انتخاب‌شده",
+                   command=_revoke).pack(side="right", padx=4)
+        ttk.Button(bar, text="بستن", command=win.destroy).pack(side="left")
+        _refresh()
 
     def _toggle_timer(self):
         username = self._selected_username()

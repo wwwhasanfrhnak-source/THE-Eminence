@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import secrets
 import socket
+import sqlite3
 import uuid
 from datetime import datetime, timedelta
 
@@ -36,6 +37,14 @@ def _user_row_by_username(conn, username):
     return conn.execute(
         "SELECT * FROM users WHERE username = ?", (username,)
     ).fetchone()
+
+
+def _col(user, name, default=""):
+    try:
+        value = user[name]
+    except (KeyError, IndexError, TypeError):
+        return default
+    return default if value is None else value
 
 
 def _safe_user(user):
@@ -188,6 +197,41 @@ def start_login(username, password, platform="windows", device_id="",
                status="blocked", platform=platform, ip_address=ip_address)
         raise SessionError("مجوز ورود به برنامه برای این حساب وجود ندارد.")
 
+    # قفل سخت‌افزاری ECACC: حساب‌های device/org فقط روی دستگاه bound
+    bound = str(_col(user, "bound_device_id") or "").strip()
+    if bound:
+        from electrocalc.core import device_identity
+        local_device = device_identity.get_device_id()
+        if local_device != bound:
+            _audit(username, "login_device_denied",
+                   "ورود از دستگاه غیرمجاز برای حساب مقیدشده",
+                   status="blocked", platform=platform,
+                   ip_address=ip_address)
+            raise SessionError(
+                "این حساب فقط روی دستگاه فعال‌شده خود قابل ورود است.")
+        if str(_col(user, "account_mode") or "") in ("device", "org"):
+            conn = get_connection()
+            try:
+                active = conn.execute(
+                    "SELECT 1 FROM account_device_activations "
+                    "WHERE username = ? AND device_id = ? "
+                    "AND status = 'active' LIMIT 1",
+                    (username, local_device)).fetchone()
+            finally:
+                conn.close()
+            if not active:
+                _audit(username, "login_device_denied",
+                       "فعال‌سازی دستگاه برای این حساب لغو شده است",
+                       status="blocked", platform=platform,
+                       ip_address=ip_address)
+                raise SessionError(
+                    "فعال‌سازی این دستگاه برای حساب لغو شده است؛ "
+                    "از مدیر بخواهید فایل جدید صادر کند.")
+        # نشست روی Device ID واقعی دستگاه ثبت شود تا با رکورد
+        # user_devices که هنگام Import ایجاد شده (status='allowed')
+        # مطابقت کند.
+        device_id = local_device
+
     conn = get_connection()
     try:
         device_id = _register_device(
@@ -288,6 +332,9 @@ def validate_token(token, platform=None, touch=True, revoke_on_failure=True):
             raise SessionError("حساب کاربری غیرفعال یا مسدود شده است.")
         if platform and row["platform"] != platform:
             raise SessionError("پلتفرم نشست با درخواست مطابقت ندارد.")
+        # مدیر اصلی از بررسی app.login و محدودیت پلتفرم معاف است تا در
+        # سناریوی «مدیر تنها» یا تنظیمات پلتفرمی قدیمی، قفل بیرون نماند.
+        # این استثنا عمدی و مستند است؛ برای کاربران عادی هر دو بررسی می‌شود.
         if not permissions.is_superadmin(row) and not permissions.has_permission(
             row, "app.login"
         ):
@@ -329,6 +376,9 @@ def validate_token(token, platform=None, touch=True, revoke_on_failure=True):
             "expires_at": session["expires_at"],
             "user": _safe_user(session),
         }
+    except sqlite3.Error:
+        # خطای موقت/فنی دیتابیس (قفل، I/O و…) نباید نشست معتبر را revoke کند.
+        raise
     except Exception:
         if revoke_on_failure:
             try:

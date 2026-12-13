@@ -214,6 +214,32 @@ class LoginWindow:
         import_link.pack(fill="x", pady=(2, 0))
         import_link.bind("<Button-1>", lambda _e: self._import_account_file())
 
+        # شناسه دستگاه — برای صدور فایل حساب ECACC به مدیر ارسال می‌شود
+        try:
+            from electrocalc.core import device_identity
+            device_id = device_identity.get_device_id()
+        except Exception:
+            device_id = "—"
+        dev_row = tk.Frame(form, bg=p["sidebar"])
+        dev_row.pack(fill="x", pady=(6, 0))
+        tk.Label(dev_row, text="شناسه دستگاه", bg=p["sidebar"],
+                 fg=p["muted"],
+                 font=(TOKENS["font_family"], 8, "bold"),
+                 anchor="e").pack(side="right", padx=(0, 6))
+        self._device_id_var = tk.StringVar(value=device_id)
+        dev_entry = ttk.Entry(dev_row, textvariable=self._device_id_var,
+                              state="readonly", font=(TOKENS["font_family"], 8))
+        dev_entry.pack(side="right", fill="x", expand=True, ipady=2)
+        copy_link = tk.Label(dev_row, text="📋 کپی", bg=p["sidebar"],
+                             fg=p["accent"], cursor="hand2",
+                             font=(TOKENS["font_family"], 8))
+        copy_link.pack(side="left", padx=(6, 0))
+        copy_link.bind("<Button-1>", lambda _e: self._copy_device_id())
+        tk.Label(form, text="برای دریافت فایل حساب، این شناسه را به مدیر "
+                            "بدهید.", bg=p["sidebar"], fg=p["muted"],
+                 font=(TOKENS["font_family"], 7), anchor="e",
+                 wraplength=280, justify="right").pack(fill="x")
+
         # 4. فضای انیمیشن (تیک و ضربدر) - با فاصله بیشتر از فرم
         self.anim_frame = tk.Frame(shell, bg=p["bg"], height=90)
         self.anim_frame.pack(fill="x", pady=(15, 0))  # فاصله ۱۵ پیکسلی از بالا
@@ -280,6 +306,15 @@ class LoginWindow:
                 widget.bind("<Button-1>", lambda event, idx=index: self._pick_user(idx))
                 widget.bind("<Enter>", lambda event, target=row: target.configure(bg=self.palette["bg"]))
                 widget.bind("<Leave>", lambda event, target=row: target.configure(bg=self.palette["sidebar"]))
+
+    def _copy_device_id(self):
+        value = self._device_id_var.get()
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(value)
+            self.root.update()
+        except Exception:
+            pass
 
     def _import_account_file(self):
         from tkinter import filedialog, simpledialog

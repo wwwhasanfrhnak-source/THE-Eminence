@@ -13,7 +13,7 @@ from electrocalc.utils.paths import db_path
 # تشخیص مسیر دیتابیس
 # ========================================================
 DB_FILE = db_path()
-DATABASE_SCHEMA_VERSION = 2
+DATABASE_SCHEMA_VERSION = 3
 
 # ========================================================
 # Connection Pooling (thread-local)
@@ -411,6 +411,36 @@ def init_db() -> None:
             last_seen TEXT NOT NULL,
             approved_by TEXT,
             UNIQUE(username, platform, device_id)
+        )
+    """)
+
+    # ---------------------------------------------------------------
+    # ECACC — فایل‌های حساب مصرف‌شده (یک‌بارمصرف) و تاریخچه فعال‌سازی
+    # ---------------------------------------------------------------
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS consumed_account_files (
+            file_id TEXT PRIMARY KEY,
+            device_id TEXT NOT NULL,
+            username TEXT NOT NULL,
+            issuer TEXT,
+            account_mode TEXT,
+            consumed_at TEXT NOT NULL
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS account_device_activations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL,
+            device_id TEXT NOT NULL,
+            account_mode TEXT,
+            file_id TEXT,
+            issuer TEXT,
+            status TEXT NOT NULL DEFAULT 'active',
+            activated_at TEXT NOT NULL,
+            revoked_at TEXT,
+            revoked_by TEXT,
+            UNIQUE(username, device_id, file_id)
         )
     """)
 
@@ -1082,6 +1112,8 @@ def init_db() -> None:
         "is_superadmin": "INTEGER NOT NULL DEFAULT 0",
         "permissions_version": "INTEGER NOT NULL DEFAULT 1",
         "device_restriction": "INTEGER NOT NULL DEFAULT 0",
+        "account_mode": "TEXT NOT NULL DEFAULT 'standard'",
+        "bound_device_id": "TEXT",
         "failed_login_count": "INTEGER NOT NULL DEFAULT 0",
         "locked_until": "TEXT",
         "updated_at": "TEXT",
@@ -1224,6 +1256,8 @@ def init_db() -> None:
         "CREATE INDEX IF NOT EXISTS idx_user_sessions_token ON user_sessions(token_hash)",
         "CREATE INDEX IF NOT EXISTS idx_user_sessions_active ON user_sessions(revoked, expires_at)",
         "CREATE INDEX IF NOT EXISTS idx_user_devices_user ON user_devices(username, platform)",
+        "CREATE INDEX IF NOT EXISTS idx_consumed_files_device ON consumed_account_files(device_id)",
+        "CREATE INDEX IF NOT EXISTS idx_account_activations_user ON account_device_activations(username)",
         "CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at)",
         "CREATE INDEX IF NOT EXISTS idx_audit_platform ON audit_log(platform)",
         "CREATE INDEX IF NOT EXISTS idx_employees_code ON employees(personnel_code)",
