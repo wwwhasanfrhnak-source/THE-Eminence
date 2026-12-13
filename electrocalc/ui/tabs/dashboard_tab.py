@@ -123,6 +123,10 @@ class DashboardTab(ScrollableFrame):
         self._income_poll_job = None
         self._income_thread = None
         self._income_results = queue.Queue()
+        self._stats_refresh_job = None
+        self._stats_poll_job = None
+        self._stats_thread = None
+        self._stats_results = queue.Queue()
         self._destroyed = False
         self._status_icon_img = None
         self.build_ui()
@@ -257,14 +261,111 @@ class DashboardTab(ScrollableFrame):
 
     # ------------------------------------------------------------- refresh
     def refresh(self):
-        try:
-            stats = db_stats.get_summary()
-            self._render_operational_stats(stats)
-        except Exception as exc:
-            print(f"Dashboard refresh error: {exc}")
+        # تمام کوئری‌های داشبورد در thread پس‌زمینه اجرا می‌شوند تا
+        # رابط کاربری Tkinter قفل نشود؛ رندر بعد از رسیدن نتیجه انجام می‌شود.
+        self._start_stats_refresh()
         self._start_income_refresh()
 
-    def _render_operational_stats(self, stats):
+    # ------------------------------------------------------ stats payload
+    def _collect_stats(self):
+        """همه داده‌های داشبورد را در یک رفت‌وبرگشت thread جمع می‌کند."""
+        stats = db_stats.get_summary()
+        return {
+            "summary": stats,
+            "status_counts": db_stats.project_status_counts(),
+            "expenses_projects": db_stats.expenses_per_project(),
+            "hours_engineers": db_stats.hours_per_engineer(),
+            "weekly_hours": self._weekly_hours_bulk(),
+            "hr_items": self._collect_hr_items(),
+        }
+
+    def _weekly_hours_bulk(self):
+        """ساعات ۷ روز اخیر با یک کوئری GROUP BY (به‌جای ۷ کوئری جدا)."""
+        from datetime import timedelta
+        from electrocalc.data.database import get_connection
+        today = datetime.now().date()
+        start = (today - timedelta(days=6)).isoformat()
+        try:
+            connection = get_connection()
+            try:
+                rows = connection.execute(
+                    "SELECT work_date, COALESCE(SUM(hours),0) AS s "
+                    "FROM timesheets WHERE work_date >= ? "
+                    "GROUP BY work_date",
+                    (start,),
+                ).fetchall()
+            finally:
+                connection.close()
+        except Exception:
+            return [0] * 7
+        by_day = {r["work_date"]: r["s"] for r in rows}
+        return [
+            by_day.get((today - timedelta(days=offset)).isoformat(), 0)
+            for offset in range(6, -1, -1)
+        ]
+
+    def _collect_hr_items(self):
+        """آیتم‌های کارت منابع انسانی — فقط داده، بدون دست‌کاری ویجت."""
+        try:
+            from electrocalc.core import payroll as pr
+
+            employees = pr.list_employees(status="active")
+            runs = pr.list_payroll_runs()
+            latest = runs[0] if runs else None
+            pending_leaves = len(pr.list_leave_requests(status="pending"))
+            active_loans = len(pr.list_loans(status="active"))
+            workshops = len(pr.list_workshops())
+            return [
+                ("پرسنل فعال", str(len(employees))),
+                ("دوره جاری",
+                 latest.get("period_name", "—") if latest else "—"),
+                ("جمع خالص",
+                 money_text(latest.get("total_net", 0)) if latest else "—"),
+                ("مرخصی در انتظار", str(pending_leaves)),
+                ("وام فعال", str(active_loans)),
+                ("کارگاه", str(workshops)),
+            ]
+        except Exception:
+            return None
+
+    def _start_stats_refresh(self):
+        if self._destroyed or (
+            self._stats_thread and self._stats_thread.is_alive()
+        ):
+            return
+
+        def load():
+            try:
+                self._stats_results.put((True, self._collect_stats()))
+            except Exception as exc:
+                self._stats_results.put((False, str(exc)))
+
+        self._stats_thread = threading.Thread(
+            target=load, name="dashboard-stats", daemon=True
+        )
+        self._stats_thread.start()
+        self._poll_stats_result()
+
+    def _poll_stats_result(self):
+        self._stats_poll_job = None
+        if self._destroyed:
+            return
+        try:
+            success, result = self._stats_results.get_nowait()
+        except queue.Empty:
+            if self._stats_thread and self._stats_thread.is_alive():
+                self._stats_poll_job = self.after(
+                    100, self._poll_stats_result
+                )
+            return
+        self._stats_thread = None
+        if not success:
+            print(f"Dashboard stats refresh failed: {result}")
+            return
+        self._render_operational_stats(result)
+
+    def _render_operational_stats(self, payload):
+        stats = payload["summary"]
         c = self.colors
         for widget in self.kpi_row.winfo_children():
             widget.destroy()
@@ -283,60 +384,41 @@ class DashboardTab(ScrollableFrame):
             card.grid(row=0, column=column, sticky="nsew",
                       padx=(0 if column == 4 else 6, 0))
 
-        self._draw_line_chart()
-        self._draw_pie_chart()
-        self._draw_expenses_donut()
-        self._draw_hbars()
-        self._draw_vbars()
-        self._render_project_status(stats)
-        self._render_hr_stats()
+        self._draw_line_chart(payload["weekly_hours"])
+        self._draw_pie_chart(payload["status_counts"])
+        self._draw_expenses_donut(payload["expenses_projects"])
+        self._draw_hbars(payload["hours_engineers"])
+        self._draw_vbars(payload["expenses_projects"])
+        self._render_project_status(stats, payload["status_counts"])
+        self._render_hr_stats(payload["hr_items"])
 
-    def _render_hr_stats(self):
-        """خلاصه منابع انسانی و حقوق — بدون اختلال در داشبورد در صورت نبود داده."""
+    def _render_hr_stats(self, items):
+        """خلاصه منابع انسانی و حقوق — داده از payload پس‌زمینه می‌آید."""
         c = self.colors
         family = _family(c)
         for widget in self.hr_body.winfo_children():
             widget.destroy()
-        try:
-            from electrocalc.core import payroll as pr
-
-            employees = pr.list_employees(status="active")
-            runs = pr.list_payroll_runs()
-            latest = runs[0] if runs else None
-            pending_leaves = len(
-                pr.list_leave_requests(status="pending")
-            )
-            active_loans = len(pr.list_loans(status="active"))
-            workshops = len(pr.list_workshops())
-
-            items = [
-                ("پرسنل فعال", str(len(employees))),
-                ("دوره جاری", latest.get("period_name", "—") if latest else "—"),
-                ("جمع خالص", money_text(latest.get("total_net", 0)) if latest else "—"),
-                ("مرخصی در انتظار", str(pending_leaves)),
-                ("وام فعال", str(active_loans)),
-                ("کارگاه", str(workshops)),
-            ]
-            for idx, (label, value) in enumerate(items):
-                cell = tk.Frame(self.hr_body, bg=c["card"])
-                cell.grid(row=0, column=idx, sticky="nsew", padx=4)
-                self.hr_body.columnconfigure(idx, weight=1)
-                tk.Label(
-                    cell, text=value, bg=c["card"], fg=c["text"],
-                    font=ui_font(family, 13, "bold"),
-                ).pack()
-                tk.Label(
-                    cell, text=label, bg=c["card"], fg=c["muted"],
-                    font=ui_font(family, 8),
-                ).pack()
-        except Exception:
+        if items is None:
             tk.Label(
                 self.hr_body, text="داده‌ای برای نمایش وجود ندارد",
                 bg=c["card"], fg=c["muted"], font=ui_font(family, 9),
             ).pack()
+            return
+        for idx, (label, value) in enumerate(items):
+            cell = tk.Frame(self.hr_body, bg=c["card"])
+            cell.grid(row=0, column=idx, sticky="nsew", padx=4)
+            self.hr_body.columnconfigure(idx, weight=1)
+            tk.Label(
+                cell, text=value, bg=c["card"], fg=c["text"],
+                font=ui_font(family, 13, "bold"),
+            ).pack()
+            tk.Label(
+                cell, text=label, bg=c["card"], fg=c["muted"],
+                font=ui_font(family, 8),
+            ).pack()
 
     # --------------------------------------------------------- project card
-    def _render_project_status(self, stats):
+    def _render_project_status(self, stats, status_counts):
         c = self.colors
         family = _family(c)
         for widget in self.status_body.winfo_children():
@@ -375,14 +457,10 @@ class DashboardTab(ScrollableFrame):
                  bg=c["card"], fg=c["muted"], anchor="e",
                  font=fa(8, "regular")).pack(anchor="e", pady=(4, 0))
 
-        data = []
-        try:
-            data = [
-                (project_status_fa(label), value)
-                for label, value in db_stats.project_status_counts()
-            ]
-        except Exception:
-            data = []
+        data = [
+            (project_status_fa(label), value)
+            for label, value in status_counts
+        ]
         total = sum(value for _, value in data) or 1
         colors = c.get("chart") or [c["accent"]]
         for index, (label, value) in enumerate(data[:5]):
@@ -482,7 +560,8 @@ class DashboardTab(ScrollableFrame):
         if event.widget is not self:
             return
         self._destroyed = True
-        for attr in ("_income_refresh_job", "_income_poll_job"):
+        for attr in ("_income_refresh_job", "_income_poll_job",
+                     "_stats_poll_job"):
             job = getattr(self, attr, None)
             if job:
                 try:
@@ -492,8 +571,7 @@ class DashboardTab(ScrollableFrame):
                 setattr(self, attr, None)
 
     # -------------------------------------------------------------- charts
-    def _draw_line_chart(self):
-        values = self._get_weekly_hours()
+    def _draw_line_chart(self, values):
         labels = ["شنبه", "یکشنبه", "دوشنبه", "سه‌شنبه",
                   "چهارشنبه", "پنجشنبه", "جمعه"]
         self.line_chart.set_series(
@@ -503,50 +581,19 @@ class DashboardTab(ScrollableFrame):
             animate=False,
         )
 
-    def _get_weekly_hours(self):
-        try:
-            from datetime import timedelta
-            from electrocalc.data.database import get_connection
-            connection = get_connection()
-            try:
-                cursor = connection.cursor()
-                today = datetime.now().date()
-                values = []
-                for offset in range(6, -1, -1):
-                    day = today - timedelta(days=offset)
-                    cursor.execute(
-                        "SELECT COALESCE(SUM(hours),0) AS s FROM timesheets "
-                        "WHERE work_date=?", (day.isoformat(),),
-                    )
-                    values.append(cursor.fetchone()["s"])
-                return values
-            finally:
-                connection.close()
-        except Exception:
-            return [0] * 7
-
-    def _draw_pie_chart(self):
-        try:
-            data = [
-                (project_status_fa(label), value)
-                for label, value in db_stats.project_status_counts()
-            ]
-        except Exception:
-            data = []
+    def _draw_pie_chart(self, status_counts):
+        data = [
+            (project_status_fa(label), value)
+            for label, value in status_counts
+        ]
         self.pie_chart.set_donut(data, center_label="پروژه", animate=False)
 
-    def _draw_expenses_donut(self):
-        try:
-            data = db_stats.expenses_per_project()[:6]
-        except Exception:
-            data = []
-        self.donut_chart.set_donut(data, center_label="هزینه", animate=False)
+    def _draw_expenses_donut(self, expenses_projects):
+        self.donut_chart.set_donut(
+            expenses_projects[:6], center_label="هزینه", animate=False)
 
-    def _draw_hbars(self):
-        try:
-            data = db_stats.hours_per_engineer()[:6]
-        except Exception:
-            data = []
+    def _draw_hbars(self, hours_engineers):
+        data = hours_engineers[:6]
         self.hbars_chart.set_series(
             [name for name, _ in data],
             [{"name": "ساعت", "values": [value for _, value in data],
@@ -554,11 +601,8 @@ class DashboardTab(ScrollableFrame):
             animate=False,
         )
 
-    def _draw_vbars(self):
-        try:
-            data = db_stats.expenses_per_project()[:6]
-        except Exception:
-            data = []
+    def _draw_vbars(self, expenses_projects):
+        data = expenses_projects[:6]
         self.vbars_chart.set_series(
             [label for label, _ in data],
             [{"name": "هزینه", "values": [value for _, value in data],

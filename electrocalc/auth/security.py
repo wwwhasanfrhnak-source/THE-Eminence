@@ -46,7 +46,7 @@ def set_actor(user):
     data = dict(user)
     token = data.get("session_token")
     platform = str(data.get("platform") or "").strip().lower()
-    if not isinstance(token, str) or not token or platform not in ("windows", "android"):
+    if not isinstance(token, str) or not token or platform not in ("windows",):
         raise PermissionError("هویت کاربر باید از نشست احراز‌شده دریافت شود.")
 
     principal = _AuthenticatedPrincipal(token=token, platform=platform)

@@ -28,7 +28,6 @@ from electrocalc.utils.paths import media_dir
 
 
 _STATUS_LABELS = catalog.ACCOUNT_STATUS_LABELS
-_PLATFORM_FA = {"windows": "ویندوز", "android": "اندروید"}
 _ROLE_FA = {"admin": "مدیر", "engineer": "مهندس", "viewer": "ناظر"}
 _ROLE_FA_REV = {v: k for k, v in _ROLE_FA.items()}
 _STATUS_FA_REV = {v: k for k, v in _STATUS_LABELS.items()}
@@ -53,12 +52,7 @@ def _role_text(user):
 
 
 def _platform_text(user):
-    parts = []
-    if int(user["platform_windows"] or 0):
-        parts.append("ویندوز")
-    if int(user["platform_android"] or 0):
-        parts.append("اندروید")
-    return " / ".join(parts) or "—"
+    return "ویندوز" if int(user["platform_windows"] or 0) else "—"
 
 
 class UsersTab(ScrollableFrame):
@@ -81,7 +75,6 @@ class UsersTab(ScrollableFrame):
         self.search_var = tk.StringVar()
         self.search_var.trace_add("write", lambda *_: self._schedule_refresh())
         self.status_var = tk.StringVar(value="همه (بدون بایگانی)")
-        self.platform_var = tk.StringVar(value="همه پلتفرم‌ها")
 
     def build_ui(self):
         parent = self.inner
@@ -149,18 +142,6 @@ class UsersTab(ScrollableFrame):
         self.status_combo.pack(pady=(2, 0))
         self.status_combo.bind("<<ComboboxSelected>>",
                                lambda e: self.refresh())
-
-        platform_box = tk.Frame(filters, bg=p["card"])
-        platform_box.pack(side="right", padx=10)
-        tk.Label(platform_box, text="پلتفرم", bg=p["card"], fg=p["muted"],
-                 font=fa(8, "semibold")).pack(anchor="e")
-        self.platform_combo = ttk.Combobox(
-            platform_box, textvariable=self.platform_var, state="readonly",
-            width=16,
-            values=["همه پلتفرم‌ها", "ویندوز", "اندروید"])
-        self.platform_combo.pack(pady=(2, 0))
-        self.platform_combo.bind("<<ComboboxSelected>>",
-                                 lambda e: self.refresh())
 
         ttk.Button(filters, text="پاک‌کردن فیلتر",
                    command=self._reset_filters).pack(side="left", padx=4)
@@ -258,7 +239,6 @@ class UsersTab(ScrollableFrame):
     def _reset_filters(self):
         self.search_var.set("")
         self.status_var.set("همه (بدون بایگانی)")
-        self.platform_var.set("همه پلتفرم‌ها")
         self.refresh()
 
     def _current_filters(self):
@@ -273,12 +253,7 @@ class UsersTab(ScrollableFrame):
         }
         status, include_archived = status_map.get(
             self.status_var.get(), (None, False))
-        platform = {
-            "ویندوز": "windows",
-            "اندروید": "android",
-        }.get(self.platform_var.get())
-        return (self.search_var.get() or "").strip(), status, platform, \
-            include_archived
+        return (self.search_var.get() or "").strip(), status, include_archived
 
     def refresh(self):
         self._search_job = None
@@ -288,11 +263,11 @@ class UsersTab(ScrollableFrame):
             selected_username = self._rows_by_username.get(
                 selection[0], {}).get("username")
 
-        search, status, platform, include_archived = self._current_filters()
+        search, status, include_archived = self._current_filters()
         try:
-            if search or status or platform or include_archived:
+            if search or status or include_archived:
                 rows = users_module.list_users(
-                    search=search, status=status, platform=platform,
+                    search=search, status=status,
                     include_archived=include_archived)
             else:
                 rows = users_module.list_users(include_archived=False)
@@ -840,8 +815,6 @@ class NewUserDialog:
 
         self.windows_var = tk.BooleanVar(
             value=bool(int(user.get("platform_windows", 1) or 0)))
-        self.android_var = tk.BooleanVar(
-            value=bool(int(user.get("platform_android", 1) or 0)))
         platforms = tk.Frame(card, bg=p["card"])
         platforms.pack(fill="x", pady=3)
         tk.Label(platforms, text="پلتفرم‌های مجاز", bg=p["card"],
@@ -849,8 +822,6 @@ class NewUserDialog:
                  font=fa(8, "semibold")).pack(side="right", padx=(0, 10))
         ttk.Checkbutton(platforms, text="ویندوز",
                         variable=self.windows_var).pack(side="right", padx=6)
-        ttk.Checkbutton(platforms, text="اندروید",
-                        variable=self.android_var).pack(side="right", padx=6)
 
         self.restriction_var = tk.BooleanVar(
             value=bool(int(user.get("device_restriction", 0) or 0)))
@@ -982,8 +953,8 @@ class NewUserDialog:
             password = self.password_var.get()
             if len(password) < 6:
                 raise ValueError("رمز عبور باید حداقل ۶ کاراکتر باشد.")
-        if not self.windows_var.get() and not self.android_var.get():
-            raise ValueError("حداقل یک پلتفرم باید فعال باشد.")
+        if not self.windows_var.get():
+            raise ValueError("دسترسی ویندوز باید فعال باشد.")
         if not self.is_edit:
             return username, self.password_var.get()
         return username, None
@@ -1007,14 +978,13 @@ class NewUserDialog:
                 )
                 fresh = users_module.get_user(username)
                 old_windows = bool(int(fresh["platform_windows"] or 0))
-                old_android = bool(int(fresh["platform_android"] or 0))
                 old_restriction = bool(int(fresh["device_restriction"] or 0))
                 if (old_windows != self.windows_var.get()
-                        or old_android != self.android_var.get()
                         or old_restriction != self.restriction_var.get()):
                     users_module.set_platform_access(
                         actor, username,
-                        self.windows_var.get(), self.android_var.get(),
+                        self.windows_var.get(),
+                        bool(int(fresh["platform_android"] or 0)),
                         device_restriction=self.restriction_var.get())
                 new_status = _STATUS_FA_REV.get(
                     self.status_var.get(), self.status_var.get())
@@ -1040,7 +1010,7 @@ class NewUserDialog:
                 job_title=self.job_var.get().strip(),
                 notes=notes,
                 platform_windows=self.windows_var.get(),
-                platform_android=self.android_var.get(),
+                platform_android=False,
                 account_status=_STATUS_FA_REV.get(
                     self.status_var.get(), self.status_var.get()),
                 device_restriction=self.restriction_var.get(),
@@ -1081,7 +1051,6 @@ class NewUserDialog:
             self.password_var.set("")
         self.notes_text.delete("1.0", "end")
         self.windows_var.set(True)
-        self.android_var.set(True)
         self.restriction_var.set(False)
         self.status_var.set(_STATUS_LABELS["active"])
         self.role_var.set(_ROLE_FA["engineer"])

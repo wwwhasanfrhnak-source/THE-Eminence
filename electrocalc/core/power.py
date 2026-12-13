@@ -12,6 +12,8 @@
 import math
 from dataclasses import dataclass
 
+from electrocalc.core.cache_manager import cached_calculation
+
 
 @dataclass
 class PowerResult:
@@ -21,6 +23,7 @@ class PowerResult:
     q: float          # توان راکتیو (VAR)
 
 
+@cached_calculation()
 def calc_power(
     voltage: float,
     current: float,

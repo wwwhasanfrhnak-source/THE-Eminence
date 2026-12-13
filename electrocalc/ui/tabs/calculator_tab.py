@@ -1,4 +1,4 @@
-"""تب ماشین حساب — همه محاسبات برق در یک جا."""
+"""تب ماشین حساب — همه محاسبات برق در یک جا (Lazy Loading)."""
 
 import tkinter as tk
 from tkinter import ttk
@@ -15,10 +15,21 @@ CALCULATIONS = [
     ("🔒", "فیوز", "electrocalc.ui.tabs.fuse_tab", "FuseTab"),
     ("⚙️", "موتور", "electrocalc.ui.tabs.motor_tab", "MotorTab"),
     ("⚙️", "موتور پیشرفته", "electrocalc.ui.tabs.motor_advanced_tab", "MotorAdvancedTab"),
-        ("⚡", "مدار RLC", "electrocalc.ui.tabs.rlc_tab", "RLCTab"),
+    ("⚡", "مدار RLC", "electrocalc.ui.tabs.rlc_tab", "RLCTab"),
     ("🔺", "ستاره/مثلث", "electrocalc.ui.tabs.star_delta_tab", "StarDeltaTab"),
     ("🔄", "تبدیل واحد", "electrocalc.ui.tabs.units_tab", "UnitsTab"),
 ]
+
+
+def _make_page_factory(module_path: str, class_name: str):
+    """یک fábrica Lazy می‌سازد: صفحه فقط هنگام درخواست ساخته می‌شود."""
+
+    def factory(parent, app):
+        mod = __import__(module_path, fromlist=[class_name])
+        TabCls = getattr(mod, class_name)
+        return TabCls(parent, app)
+
+    return factory
 
 
 class CalculatorTab(ttk.Frame):
@@ -27,7 +38,9 @@ class CalculatorTab(ttk.Frame):
         self.app = app
         self.palette = app.palette
         self._current_idx = -1
-        self._pages = []
+        # _page_factories: لیست callableها؛ _pages: dict lazy {idx: instance}
+        self._page_factories = []
+        self._pages = {}
         self._buttons = []
         self._build_ui()
         self._select(0)
@@ -78,16 +91,11 @@ class CalculatorTab(ttk.Frame):
         self._content = tk.Frame(container, bg=p["bg"])
         self._content.pack(side="right", fill="both", expand=True)
 
-        # ساخت همه صفحات
+        # ثبت فاكتوری‌های lazy (صفحه‌های فعلاً ساخته نشده‌اند)
         for icon, label, module_path, class_name in CALCULATIONS:
-            page = None
-            try:
-                mod = __import__(module_path, fromlist=[class_name])
-                TabCls = getattr(mod, class_name)
-                page = TabCls(self._content, self.app)
-            except Exception as e:
-                page = self._placeholder(label, str(e))
-            self._pages.append(page)
+            self._page_factories.append(
+                _make_page_factory(module_path, class_name)
+            )
 
     def _on_hover(self, btn, idx, entering):
         p = self.palette
@@ -99,7 +107,7 @@ class CalculatorTab(ttk.Frame):
             btn.config(bg=p["sidebar"], fg=p["muted"])
 
     def _select(self, idx):
-        if idx < 0 or idx >= len(self._pages):
+        if idx < 0 or idx >= len(self._page_factories):
             return
         if idx == self._current_idx:
             return
@@ -109,7 +117,9 @@ class CalculatorTab(ttk.Frame):
         # مخفی کردن قبلی
         if self._current_idx >= 0:
             try:
-                self._pages[self._current_idx].pack_forget()
+                prev = self._pages.get(self._current_idx)
+                if prev is not None:
+                    prev.pack_forget()
                 self._buttons[self._current_idx].config(
                     bg=p["sidebar"], fg=p["muted"],
                     font=fa(11, "semibold"),
@@ -117,9 +127,21 @@ class CalculatorTab(ttk.Frame):
             except Exception:
                 pass
 
+        # ساخت لازی صفحه در صورت نیاز (Lazy Loading)
+        if idx not in self._pages:
+            try:
+                factory = self._page_factories[idx]
+                page = factory(self._content, self.app)
+                self._pages[idx] = page
+            except Exception as exc:
+                # در صورت خطا در ساخت صفحه، placeholder نمایش داده می‌شود
+                page = self._placeholder("خطای لود صفحه", str(exc))
+                self._pages[idx] = page
+
         # نمایش جدید
         try:
-            self._pages[idx].pack(fill="both", expand=True)
+            page = self._pages[idx]
+            page.pack(fill="both", expand=True)
             self._buttons[idx].config(
                 bg=p["card"], fg=p["accent"],
                 font=fa(11, "semibold"),

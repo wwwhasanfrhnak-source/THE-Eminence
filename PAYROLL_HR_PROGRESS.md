@@ -1,5 +1,9 @@
 # HR/Payroll Development Progress
 
+> **به‌روزرسانی:** بخش موبایل (`mobile_app/`) و همگام‌سازی LAN به‌طور کامل حذف شد؛
+> پروژه فقط Windows است. ارجاع‌های تاریخی به `mobile_app` در این سند مربوط به
+> وضعیت قبل از حذف است. آخرین اجرای تست: `pytest tests -q` → **۱۲۵ passed, 1 skipped**.
+
 Branch: `android-build`  
 Repo: `C:\Users\Hasan_farahnak\Desktop\برنامه برق\ElectroCalc`  
 Git: many uncommitted changes exist; do NOT commit/push/merge/release. Preserve all working-tree changes.

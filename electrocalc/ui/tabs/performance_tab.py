@@ -25,8 +25,9 @@ class PerformanceTab(ScrollableFrame):
         self.app = app
         self.palette = palette
         self.period_var = tk.StringVar(master=self, value="month")
+        self._refresh_job = None  # job برای تاخیر refresh
         self.build_ui()
-        self.refresh()
+        self._refresh_bg()
 
     def _can(self, permission):
         user = getattr(self.app, "current_user", None)
@@ -134,21 +135,62 @@ class PerformanceTab(ScrollableFrame):
         self.tree.pack(side="right", fill="both", expand=True)
 
     # ========================================================
-    def refresh(self):
+    def _refresh_bg(self):
+        """پرس‌وجوهای دیتابیس در پس‌زمینه اجرا می‌شوند تا UI قفل نشود."""
+        # لغو job قبلی (debounce)
+        if self._refresh_job is not None:
+            try:
+                self.after_cancel(self._refresh_job)
+            except Exception:
+                pass
+            self._refresh_job = None
+
         period = self.period_var.get()
-        data = perf.get_summary_period(period)
 
-        if not self._can_see_all() and self.app.current_user:
-            username = self.app.current_user["username"]
-            data["hours"] = [(u, h) for u, h in data["hours"] if u == username]
-            data["expenses"] = [(u, e) for u, e in data["expenses"]
-                                if u == username]
+        def _worker():
+            # عملیات خواندنی دیتابیس (I/O-bound) در ThreadPool
+            data = perf.get_summary_period(period)
 
-        self._draw_kpi(data)
-        self._draw_hours_chart(data["hours"])
-        self._draw_line_chart()
-        self._draw_pie_chart(data["projects"])
-        self._fill_table(data)
+            if not self._can_see_all() and self.app.current_user:
+                username = self.app.current_user["username"]
+                data["hours"] = [(u, h) for u, h in data["hours"] if u == username]
+                data["expenses"] = [(u, e) for u, e in data["expenses"]
+                                    if u == username]
+
+            # weekly activity هم در همین worker خوانده می‌شود (یک پرس‌وجو دیگر)
+            weekly = perf.get_weekly_report_activity()
+            return data, weekly
+
+        def _callback(result):
+            data, weekly = result
+            self._draw_kpi(data)
+            self._draw_hours_chart(data["hours"])
+            self._draw_line_chart_from_weekly(weekly)
+            self._draw_pie_chart(data["projects"])
+            self._fill_table(data)
+
+        def _error_cb(exc):
+            print(f"خطا در بازخوانی عملکرد: {exc}")
+
+        # submit_io → ThreadPool (I/O-bound)
+        self.app.bg_processor.submit_io(
+            _worker, callback=_callback, error_callback=_error_cb
+        )
+
+    def refresh(self):
+        """ورودی عمومی برای دکمه refresh و تغییر بازه."""
+        self._refresh_bg()
+
+    def _draw_line_chart_from_weekly(self, weekly):
+        labels = ["شنبه", "یکشنبه", "دوشنبه", "سه‌شنبه",
+                  "چهارشنبه", "پنجشنبه", "جمعه"]
+        values = [value for _, value in weekly]
+        self.line_chart.set_series(
+            labels[:len(values)] or labels,
+            [{"name": "گزارش", "values": values or [0],
+              "color": self.palette["info"]}],
+            animate=False,
+        )
 
     # ============ KPI ============
     def _draw_kpi(self, data):

@@ -1,16 +1,21 @@
 """تبدیل واحدهای پرکاربرد برق."""
 
+from electrocalc.core.cache_manager import cached_calculation
 
+
+@cached_calculation()
 def kw_to_hp(kw: float) -> float:
     """۱ کیلووات = ۱.۳۴۱ اسب بخار"""
     return kw * 1.34102
 
 
+@cached_calculation()
 def hp_to_kw(hp: float) -> float:
     """۱ اسب بخار = ۰.۷۴۵۷ کیلووات"""
     return hp * 0.7457
 
 
+@cached_calculation()
 def mm2_to_awg(mm2: float) -> str:
     """سطح مقطع mm² به AWG (تقریبی)."""
     table = [
@@ -23,9 +28,11 @@ def mm2_to_awg(mm2: float) -> str:
     return closest[1]
 
 
+@cached_calculation()
 def celsius_to_fahrenheit(c: float) -> float:
     return c * 9 / 5 + 32
 
 
+@cached_calculation()
 def fahrenheit_to_celsius(f: float) -> float:
     return (f - 32) * 5 / 9

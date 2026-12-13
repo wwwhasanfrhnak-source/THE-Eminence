@@ -1,10 +1,13 @@
 """انتخاب فیوز مناسب."""
 
+from electrocalc.core.cache_manager import cached_calculation
+
 # رده‌های استاندارد فیوز (آمپر)
 STANDARD_FUSES = [2, 4, 6, 10, 16, 20, 25, 32, 40, 50, 63, 80,
                   100, 125, 160, 200, 250, 315, 400, 500, 630]
 
 
+@cached_calculation()
 def select_fuse(current: float, factor: float = 1.25) -> int:
     """
     انتخاب فیوز استاندارد.

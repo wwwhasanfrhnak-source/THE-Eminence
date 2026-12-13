@@ -143,10 +143,6 @@ PERMISSION_GROUPS = [
         ("performance.view_all", "مشاهده عملکرد همه کاربران", "شامل نمودار و جدول همه مهندسان"),
         ("performance.export", "دریافت خروجی عملکرد", ""),
     ]),
-    ("sync", "همگام‌سازی", [
-        ("sync.view", "مشاهده همگام‌سازی", ""),
-        ("sync.manage", "مدیریت همگام‌سازی", "اتصال و تبادل با دستگاه‌ها"),
-    ]),
     ("users", "کاربران و مجوزها", [
         ("users.view", "مشاهده کاربران", ""),
         ("users.create", "ایجاد حساب", ""),
@@ -227,7 +223,6 @@ TAB_PERMISSIONS = {
     "electrocalc.ui.tabs.requests_tab": "requests.view",
     "electrocalc.ui.tabs.calculator_tab": "calculators.view",
     "electrocalc.ui.tabs.scientific_tab": "calculators.view",
-    "electrocalc.ui.tabs.sync_tab": "sync.view",
     "electrocalc.ui.tabs.dashboard_tab": "dashboard.view",
     "electrocalc.ui.tabs.performance_tab": "performance.view",
     "electrocalc.ui.tabs.finance_tab": "finance.reports_view",
@@ -251,7 +246,7 @@ TAB_PERMISSIONS = {
 _VIEW_COMMON = (
     "home.view", "calendar.view", "projects.view", "reports.view",
     "timesheets.view", "materials.view", "finance.view", "files.view",
-    "requests.view", "calculators.view", "education.view", "sync.view",
+    "requests.view", "calculators.view", "education.view",
     "settings.view", "settings.personal", "profile.view", "profile.edit",
     "notifications.view", "global_search.use", "app.login",
 )
@@ -271,8 +266,8 @@ SUPERADMIN_ONLY_PERMISSIONS = frozenset({
     "database.manage", "backup.restore", "backup.delete", "audit.manage",
 })
 
-PLATFORMS = ("windows", "android")
-PLATFORM_LABELS = {"windows": "ویندوز", "android": "اندروید"}
+PLATFORMS = ("windows",)
+PLATFORM_LABELS = {"windows": "ویندوز"}
 ACCOUNT_STATUSES = ("active", "disabled", "blocked", "archived", "deleted")
 ACCOUNT_STATUS_LABELS = {
     "active": "فعال",

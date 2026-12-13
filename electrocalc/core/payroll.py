@@ -669,13 +669,28 @@ def _safe_formula(expression, variables):
                     raise ValueError("تقسیم صحیح بر صفر در فرمول مجاز نیست.")
                 return left // right
             if isinstance(node.op, ast.Pow):
-                return left ** right
+                # توان‌های بزرگ می‌توانند OverflowError یا اعداد نجومی تولید
+                # کنند؛ نتیجه باید متناهی بماند تا موتور حقوق پایدار باشد.
+                if abs(right) > 128:
+                    raise ValueError("توان در فرمول بیش از حد مجاز است.")
+                try:
+                    powered = left ** right
+                except OverflowError as exc:
+                    raise ValueError("نتیجه توان در فرمول بیش از حد بزرگ است.") from exc
+                if isinstance(powered, complex):
+                    raise ValueError("نتیجه فرمول باید عددی حقیقی باشد.")
+                return powered
         raise ValueError("عبارت فرمول پشتیبانی نمی‌شود.")
 
-    result = _eval(tree)
+    try:
+        result = _eval(tree)
+    except OverflowError as exc:
+        raise ValueError("نتیجه فرمول بیش از حد بزرگ است.") from exc
+    if not isinstance(result, (int, float)) or isinstance(result, bool):
+        raise ValueError("نتیجه فرمول باید عددی باشد.")
     if not math.isfinite(result):
         raise ValueError("نتیجه فرمول باید عددی متناهی باشد.")
-    return result
+    return float(result)
 
 
 def _rule_applies(rule, employee, on_date=None):
@@ -1546,15 +1561,13 @@ def calculate_payroll_slip_values(
     employer_insurance = round(insurance_base * empr_ins_rate, 2)
 
     taxable_income = max(0.0, gross_salary - employee_insurance - rule_deductions)
-    # کسر معافیت‌های مالیاتی فعال پرسنل (در صورت وجود) از درآمد مشمول
-    try:
-        slip_date = attendance_date if 'attendance_date' in dir() else None
+    # کسر معافیت‌های مالیاتی فعال پرسنل (در صورت وجود) از درآمد مشمول.
+    # تاریخ مرجع همان تاریخ دوره است تا معافیت‌های منقضی/آینده اعمال نشوند.
+    if employee.get("id") is not None:
         exemptions_total = employee_tax_exemption_total(
-            employee["id"], as_of=slip_date or date.today().isoformat()
+            employee["id"], as_of=on_date or date.today().isoformat()
         )
         taxable_income = max(0.0, taxable_income - exemptions_total)
-    except Exception:
-        pass
     tax_brackets = config.get("tax_brackets", DEFAULT_TAX_BRACKETS_IR1403)
     exemption = _number(
         config.get("tax_exemption_monthly", 0),

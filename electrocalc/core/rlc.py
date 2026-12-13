@@ -3,6 +3,8 @@
 import math
 from dataclasses import dataclass
 
+from electrocalc.core.cache_manager import cached_calculation
+
 
 @dataclass
 class CircuitResult:
@@ -51,12 +53,14 @@ class CircuitResult:
 # ========================================================
 # راکتانس‌ها
 # ========================================================
+@cached_calculation()
 def calc_xl(frequency: float, inductance: float) -> float:
     if frequency <= 0 or inductance <= 0:
         return 0.0
     return 2 * math.pi * frequency * inductance
 
 
+@cached_calculation()
 def calc_xc(frequency: float, capacitance: float) -> float:
     if frequency <= 0 or capacitance <= 0:
         return 0.0
@@ -66,6 +70,7 @@ def calc_xc(frequency: float, capacitance: float) -> float:
 # ========================================================
 # مدارهای سری
 # ========================================================
+@cached_calculation()
 def calc_series_rl(voltage, resistance, inductance, frequency):
     """مدار RL سری."""
     xl = calc_xl(frequency, inductance)
@@ -96,6 +101,7 @@ def calc_series_rl(voltage, resistance, inductance, frequency):
     )
 
 
+@cached_calculation()
 def calc_series_rc(voltage, resistance, capacitance, frequency):
     """مدار RC سری."""
     xc = calc_xc(frequency, capacitance)
@@ -126,6 +132,7 @@ def calc_series_rc(voltage, resistance, capacitance, frequency):
     )
 
 
+@cached_calculation()
 def calc_series_lc(voltage, inductance, capacitance, frequency):
     """مدار LC سری."""
     xl = calc_xl(frequency, inductance)
@@ -165,6 +172,7 @@ def calc_series_lc(voltage, inductance, capacitance, frequency):
     )
 
 
+@cached_calculation()
 def calc_series_rlc(voltage, resistance, inductance, capacitance, frequency):
     """مدار RLC سری."""
     xl = calc_xl(frequency, inductance)
@@ -208,6 +216,7 @@ def calc_series_rlc(voltage, resistance, inductance, capacitance, frequency):
 # ========================================================
 # مدارهای موازی
 # ========================================================
+@cached_calculation()
 def calc_parallel_rl(voltage, resistance, inductance, frequency):
     """مدار RL موازی."""
     xl = calc_xl(frequency, inductance)
@@ -242,6 +251,7 @@ def calc_parallel_rl(voltage, resistance, inductance, frequency):
     )
 
 
+@cached_calculation()
 def calc_parallel_rc(voltage, resistance, capacitance, frequency):
     """مدار RC موازی."""
     xc = calc_xc(frequency, capacitance)
@@ -273,6 +283,7 @@ def calc_parallel_rc(voltage, resistance, capacitance, frequency):
     )
 
 
+@cached_calculation()
 def calc_parallel_lc(voltage, inductance, capacitance, frequency):
     """مدار LC موازی."""
     xl = calc_xl(frequency, inductance)
@@ -306,6 +317,7 @@ def calc_parallel_lc(voltage, inductance, capacitance, frequency):
     )
 
 
+@cached_calculation()
 def calc_parallel_rlc(voltage, resistance, inductance, capacitance, frequency):
     """مدار RLC موازی."""
     xl = calc_xl(frequency, inductance)
@@ -352,6 +364,7 @@ def calc_parallel_rlc(voltage, resistance, inductance, capacitance, frequency):
 # ========================================================
 # رزونانس
 # ========================================================
+@cached_calculation()
 def calc_resonance_frequency(inductance, capacitance):
     """فرکانس رزونانس f₀ = 1/(2π√LC)."""
     if inductance <= 0 or capacitance <= 0:
@@ -359,6 +372,7 @@ def calc_resonance_frequency(inductance, capacitance):
     return 1.0 / (2 * math.pi * math.sqrt(inductance * capacitance))
 
 
+@cached_calculation()
 def calc_quality_factor(inductance, capacitance, resistance):
     """ضریب کیفیت Q = (1/R)√(L/C)."""
     if resistance <= 0:
@@ -368,6 +382,7 @@ def calc_quality_factor(inductance, capacitance, resistance):
     return (1.0 / resistance) * math.sqrt(inductance / capacitance)
 
 
+@cached_calculation()
 def calc_bandwidth(f0, q):
     """پهنای باند BW = f₀/Q."""
     if q <= 0:

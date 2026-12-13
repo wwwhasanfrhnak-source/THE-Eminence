@@ -3,6 +3,8 @@
 import math
 from dataclasses import dataclass
 
+from electrocalc.core.cache_manager import cached_calculation
+
 
 @dataclass
 class MotorResult:
@@ -11,6 +13,7 @@ class MotorResult:
     starting_factor: float      # ضریب راه‌انداز (DOL = 6 تا 8)
 
 
+@cached_calculation()
 def calc_motor_current(
     power_kw: float,
     voltage: float,

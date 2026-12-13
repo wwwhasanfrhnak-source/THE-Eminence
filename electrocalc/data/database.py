@@ -1,9 +1,11 @@
 """اتصال به پایگاه داده SQLite — سازگار با EXE + sync."""
 
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime
 
+from electrocalc.utils.logger import log
 from electrocalc.utils.paths import db_path
 
 
@@ -13,35 +15,123 @@ from electrocalc.utils.paths import db_path
 DB_FILE = db_path()
 DATABASE_SCHEMA_VERSION = 2
 
-
 # ========================================================
-# اتصال
+# Connection Pooling (thread-local)
 # ========================================================
-def get_connection() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(DB_FILE))
-    conn.row_factory = sqlite3.Row
+# هر نخ (thread) یک اتصال پایدار نگه می‌دارد تا باز و بسته شدن مکرر
+# (overhead Handbook) حذف شود. در پایان برنامه close_all_connections() صدا زده می‌شود.
+_local = threading.local()
+_connections_lock = threading.Lock()
+_all_connections: set[sqlite3.Connection] = set()
 
+
+class _PooledConnection(sqlite3.Connection):
+    """اتصال SQLite با close() امن برای pooling.
+
+    کدهای موجود در سراسر پروژه در finallyها conn.close() را صدا می‌زنند.
+    در حالت pooling این متد نباید اتصال مشترک را واقعاً ببندد؛ بستن واقعی
+    فقط از طریق close_all_connections() (در shutdown برنامه) انجام می‌شود.
+    """
+
+    def close(self):  # noqa: D102 -Compat with sqlite3.Connection API
+        return None
+
+    def _hard_close(self) -> None:
+        super().close()
+
+
+def _is_pooled(conn) -> bool:
+    return isinstance(conn, _PooledConnection)
+
+
+def _close_conn(conn) -> None:
+    """بستن واقعی اتصال؛ برای اتصال‌های pooling از مسیر داخلی استفاده می‌کند."""
     try:
-        cur = conn.cursor()
-        cur.execute("PRAGMA journal_mode = WAL")
-        cur.execute("PRAGMA synchronous = NORMAL")
-        cur.execute("PRAGMA busy_timeout = 5000")
-        cur.execute("PRAGMA foreign_keys = ON")
-        cur.close()
+        with _connections_lock:
+            _all_connections.discard(conn)
+        if _is_pooled(conn):
+            conn._hard_close()
+        else:
+            conn.close()
     except Exception:
         pass
 
+
+def _configure_pragmas(conn: sqlite3.Connection) -> None:
+    """تنظیمات بهینه SQLite برای WAL و عملکرد بالا."""
+    cur = conn.cursor()
+    cur.execute("PRAGMA journal_mode = WAL")
+    cur.execute("PRAGMA synchronous = NORMAL")
+    cur.execute("PRAGMA busy_timeout = 5000")
+    cur.execute("PRAGMA foreign_keys = ON")
+    # kept cache bigger for read-heavy workloads (dashboard, reports)
+    cur.execute("PRAGMA cache_size = -64000")  # ~64 MB
+    cur.execute("PRAGMA mmap_size = 268435456")  # 256 MB memory-mapped I/O
+    cur.execute("PRAGMA wal_autocheckpoint = 1000")
+    cur.close()
+
+
+def get_connection() -> sqlite3.Connection:
+    """اتصال SQLite را برمی‌گرداند (cache شده در هر thread).
+
+    در första فراخوانی برای هر thread یک اتصال جدید ساخته و تنظیم می‌شود;
+    در فراخوان‌های بعدی همان اتصال بازشده بازگردانده می‌شود.
+    """
+    existing = getattr(_local, "conn", None)
+    cached_file = getattr(_local, "db_file", None)
+    if existing is not None and cached_file != str(DB_FILE):
+        # مسیر دیتابیس تغییر کرده (مثلاً در تست‌ها)؛ اتصال قدیمی را رها می‌کنیم.
+        _close_conn(existing)
+        _local.conn = None
+        existing = None
+    if existing is not None:
+        try:
+            existing.execute("SELECT 1")
+            return existing
+        except (sqlite3.ProgrammingError, sqlite3.OperationalError):
+            # اتصال بسته شده یا نامعتبر است؛ جدید می‌سازیم
+            _close_conn(existing)
+            _local.conn = None
+
+    conn = sqlite3.connect(str(DB_FILE), factory=_PooledConnection)
+    conn.row_factory = sqlite3.Row
+    _configure_pragmas(conn)
+
+    _local.conn = conn
+    _local.db_file = str(DB_FILE)
+    with _connections_lock:
+        _all_connections.add(conn)
+
+    log.debug("اتصال جدید SQLite ساخته شد (thread=%s)", threading.current_thread().name)
     return conn
+
+
+def close_all_connections() -> None:
+    """تمام اتصالات کش شده را می‌بندد (در shutdown برنامه صدا شود)."""
+    with _connections_lock:
+        conns = list(_all_connections)
+        _all_connections.clear()
+    for conn in conns:
+        _close_conn(conn)
+    _local.conn = None
+    _local.db_file = None
+    log.info("تمام اتصالات SQLite (%d عدد) ببندد.", len(conns))
 
 
 @contextmanager
 def connection():
-    """اتصال خودکار-بسته‌شونده برای جلوگیری از نشتی اتصال."""
+    """اتصال خودکار-بسته‌شونده برای جلوگیری از نشتی اتصال.
+
+   注意: چون get_connection() الان اتصال کش‌شده برمی‌گرداند، این contextmanager
+    اتصال را **بست نمی‌دهد** ( فقط yield می‌کند) تا pooling حفظ شود.
+    بستن نهایی توسط close_all_connections() انجام می‌شود.
+    """
     conn = get_connection()
     try:
         yield conn
     finally:
-        conn.close()
+        # اتصال را بسته نمی‌کنیم؛ برای reuse نگه داشته می‌شود.
+        pass
 
 
 # ========================================================
@@ -968,6 +1058,12 @@ def init_db() -> None:
 
     conn.commit()
 
+    # بهینه‌سازی دیتابیس: ایندکس‌های aggregation برای گزارش‌ها و داشبورد
+    try:
+        from electrocalc.data.db_optimizer import optimize_database
+        optimize_database()
+    except Exception:
+        pass
     # ========================================================
     # مهاجرت‌ها
     # ========================================================

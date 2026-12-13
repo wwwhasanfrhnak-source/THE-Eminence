@@ -40,7 +40,6 @@ if False:
     from electrocalc.ui.tabs import audit_tab
     from electrocalc.ui.tabs import health_tab
     from electrocalc.ui.tabs import settings_tab
-    from electrocalc.ui.tabs import sync_tab
 
     # ماشین حساب‌های ویژه
     from electrocalc.ui.tabs import ohm_tab
@@ -185,7 +184,7 @@ def _open_mode_login():
                 "platform_android, is_superadmin, permissions_version, "
                 "created_at, updated_at) "
                 "VALUES ('local', ?, 'کاربر محلی', 'admin', 1, 'active', "
-                "1, 1, 1, 1, ?, ?)",
+                "1, 0, 1, 1, ?, ?)",
                 (hash_password(password), now, now))
         conn.commit()
     finally:

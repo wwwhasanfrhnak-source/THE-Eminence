@@ -168,16 +168,27 @@ class FinanceTab(ScrollableFrame):
 
     # ====================================================
     def _refresh(self):
-        projects = fin.get_projects_finance(
-            self.period, self.start_date, self.end_date)
-        self._refresh_kpi()
-        self._refresh_table(projects)
-        self._refresh_charts(projects)
+        """پرس‌وجوهای مالی در پس‌زمینه اجرا می‌شوند."""
+        def _worker():
+            projects = fin.get_projects_finance(
+                self.period, self.start_date, self.end_date)
+            kpi = fin.get_kpi(self.period, self.start_date, self.end_date)
+            return projects, kpi
 
-    def _refresh_kpi(self):
-        kpi = fin.get_kpi(self.period, self.start_date, self.end_date)
-        projects = fin.get_projects_finance(
-            self.period, self.start_date, self.end_date)
+        def _callback(result):
+            projects, kpi = result
+            self._refresh_kpi(kpi, projects)
+            self._refresh_table(projects)
+            self._refresh_charts(projects)
+
+        def _error_cb(exc):
+            print(f"خطا در بازخوانی مالی: {exc}")
+
+        self.app.bg_processor.submit_io(
+            _worker, callback=_callback, error_callback=_error_cb
+        )
+
+    def _refresh_kpi(self, kpi, projects):
         incomes = [p["income"] for p in projects] or [0, 0]
         expenses = [p["expense"] for p in projects] or [0, 0]
         profits = [p["profit"] for p in projects] or [0, 0]

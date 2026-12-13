@@ -6,6 +6,7 @@ import threading
 import time
 import tkinter as tk
 import tkinter.font as tkfont
+from typing import Optional
 import traceback
 from datetime import datetime
 from tkinter import ttk, messagebox
@@ -23,6 +24,8 @@ from electrocalc.ui.ctk_ui import (
 )
 from electrocalc.ui.zoom import TkZoomController
 from electrocalc.core import timer as timer_module
+from electrocalc.core.background_processor import BackgroundProcessor
+from electrocalc.data.database import close_all_connections
 from electrocalc.ui.design_system import (
     apply_ttk_styles, apply_zoom_metrics, cancel_all_after, fit_dialog,
     install_safe_after, pill_button, window_frame, work_area,
@@ -298,6 +301,11 @@ class MainWindow(TouchScrollable):
         self._update_notified_version = None
         self._auto_lock_bindings = []
 
+        # لایه پردازش پس‌زمینه (Proセッサ پس‌زمینه)
+        self.bg_processor = BackgroundProcessor()
+        self.bg_processor.start()
+        self._bg_flush_job: Optional[str] = None
+
         try:
             from electrocalc.core import settings as st
             self.current_theme = st.get_setting("app_theme", "light")
@@ -312,6 +320,8 @@ class MainWindow(TouchScrollable):
 
         configure_appearance(self.palette["bg"])
         self.root = tk.Tk()
+        # فعال‌سازی flush دوره‌ای نتایج پس‌زمینه (هر ۱۰۰ms)
+        self._bg_flush_job = self.root.after(100, self._flush_bg_callbacks)
         username = (self.current_user or {}).get("username", "")
         from electrocalc.core import settings as st
         initial_zoom = st.get_user_zoom(username) if username else 1.0
@@ -410,6 +420,20 @@ class MainWindow(TouchScrollable):
             log.info("پشتیبان خودکار روزانه ساخته شد.")
         except Exception as e:
             log.error(f"خطا در پشتیبان خودکار: {e}")
+
+    def _flush_bg_callbacks(self) -> None:
+        """Netایج پس‌زمینه را در main thread اعمال می‌کند (دوره‌ای)."""
+        try:
+            if not self._closing and self.root.winfo_exists():
+                self.bg_processor.flush_callbacks(self.root)
+        except Exception:
+            pass
+        # برنامه‌ریزی برای فریم بعدی
+        if not self._closing:
+            try:
+                self._bg_flush_job = self.root.after(100, self._flush_bg_callbacks)
+            except Exception:
+                self._bg_flush_job = None
 
     def _cancel_job(self, attr):
         job = getattr(self, attr, None)
@@ -1240,7 +1264,6 @@ class MainWindow(TouchScrollable):
             (icons["ohm"], "ماشین حساب", "electrocalc.ui.tabs.calculator_tab", "CalculatorTab"),
             (icons["power"], "ماشین حساب مهندسی", "electrocalc.ui.tabs.scientific_tab", "ScientificTab"),
             (icons["education"], "آموزش", "electrocalc.ui.tabs.education_tab", "EducationTab"),
-            (icons["settings"], "همگام‌سازی", "electrocalc.ui.tabs.sync_tab", "SyncTab"),
         ]
 
     def _get_admin_items(self, icons):
@@ -2372,9 +2395,20 @@ class MainWindow(TouchScrollable):
 
         for attr in (
             "_check_job", "_timer_job", "_lock_job", "_notif_job",
-            "_update_job", "_update_check_job",
+            "_update_job", "_update_check_job", "_bg_flush_job",
         ):
             self._cancel_job(attr)
+
+        # متوقف‌سازی پردازش پس‌زمینه و بستن اتصالات دیتابیس
+        try:
+            if getattr(self, "bg_processor", None) is not None:
+                self.bg_processor.stop(wait=True, timeout=3.0)
+        except Exception:
+            pass
+        try:
+            close_all_connections()
+        except Exception:
+            pass
 
         self._close_update_prompt()
         self._close_update_progress()

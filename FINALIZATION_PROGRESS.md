@@ -231,3 +231,25 @@
 ### تست
 - `pytest tests -q` → 90 passed (شامل test_payroll_ui_smoke و test_zoom پس از ترمیم)
 - py_compile همه فایل‌های ui → OK
+
+---
+
+# حذف کامل نسخه موبایل و تثبیت بهینه‌سازی (دورهٔ جدید)
+
+## تصمیم محصول
+- پروژه فقط ویندوز شد: پوشه `mobile_app/`، ورک‌فلوهای `android-*.yml`، اسکریپت `android_journey.sh`، ماژول‌های `core/lan_sync.py` و `ui/tabs/sync_tab.py` و وابستگی‌های `kivy/kivymd` حذف شدند.
+- تب «همگام‌سازی» از منو و `main.py` حذف؛ مجوزهای `sync.*` از کاتالوگ و نقشه ماژول‌ها پاک شد؛ `PLATFORMS = ("windows",)`.
+- گزینه «دسترسی اندروید» از دیالوگ کاربر و فیلتر پلتفرم حذف شد؛ حساب‌های جدید `platform_android=0` می‌گیرند. ستون‌ها/جداول `platform_android` و `sync_log` به‌خاطر سازگاری با دیتابیس‌های موجود در اسکیما باقی‌اند (بدون کلاینت).
+- `account_transfer.import_account` دیگر به lan_sync وابسته نیست؛ منطق `apply_join_data` داخل خودش incomeline شد.
+- `docs/USER_GUIDE_FA.md` و `docs/CORE_UI_CONTRACTS.md` به‌روزرسانی شدند.
+
+## رفع باگ pooling (بحرانی)
+- `get_connection()` اتصال thread-local برمی‌گرداند؛ `conn.close()` در سراسر کد باعث مرگ اتصال مشترک می‌شد → `_PooledConnection` با `close()` no-op + `_hard_close()` + `close_all_connections()` در shutdown + تشخیص تغییر `DB_FILE` (برای ایزوله‌سازی تست‌ها) + `optimize_database` بدون `close_all_connections`.
+- نتیجه: `pytest tests -q` → **۱۱۸ passed**.
+
+## وضعیت سرعت
+- WAL + `cache_size=-64000` + `mmap_size=256MB` + `wal_autocheckpoint=1000` روی هر اتصال.
+- ایندکس‌های aggregation در `db_optimizer` هنگام `init_db`.
+- `cache_manager.cached_calculation` روی همه ماشین‌حساب‌های مهندسی.
+- `BackgroundProcessor` در `MainWindow` متصل و در shutdown متوقف می‌شود.
+- `TabPerf`/`VirtualTreeview` به‌صورت opt-in موجودند؛ هنوز به تبی متصل نشده‌اند — در صورت نیاز با پروفایل‌گیری اعمال شوند.

@@ -10,6 +10,7 @@ from electrocalc.core import projects as proj
 from electrocalc.ui.design_system import fit_dialog, icon_button, pill_button
 from electrocalc.ui.premium_components import harmonize_dialog
 from electrocalc.ui.scrollable_frame import ScrollableFrame
+from electrocalc.ui.virtual_treeview import VirtualTreeview
 
 
 class TasksTab(ScrollableFrame):
@@ -103,29 +104,25 @@ class TasksTab(ScrollableFrame):
                   font=C.FONT_HEADER,
                   foreground=C.COLOR_SUCCESS).pack(anchor="w", pady=(0, 10))
 
-        # ===== جدول =====
+        # ===== جدول — نمایش مجازی برای تسک‌های زیاد =====
         cols = ("check", "id", "title", "project", "user",
                 "priority", "due", "status")
-        self.tree = ttk.Treeview(p, columns=cols, show="headings", height=15)
-
-        headers = {
-            "check": "✓", "id": "ID", "title": "عنوان",
-            "project": "پروژه", "user": "مسئول",
-            "priority": "اولویت", "due": "مهلت", "status": "وضعیت",
-        }
+        headers = ["✓", "ID", "عنوان", "پروژه", "مسئول",
+                   "اولویت", "مهلت", "وضعیت"]
         widths = {
             "check": 40, "id": 40, "title": 250, "project": 130,
             "user": 90, "priority": 90, "due": 90, "status": 100,
         }
 
+        self.tree = VirtualTreeview(p, columns=cols, headings=headers)
         for c in cols:
-            self.tree.heading(c, text=headers[c])
             self.tree.column(c, width=widths[c],
-                              anchor="w" if c in ("title", "project")
-                              else "center")
+                             anchor="w" if c in ("title", "project")
+                             else "center")
 
         self.tree.pack(fill="both", expand=True)
         self.tree.bind("<Double-1>", lambda e: self._toggle())
+        self.tree.tag_configure("done", foreground=C.COLOR_MUTED)
 
     def refresh(self):
         # پروژه‌ها
@@ -166,17 +163,28 @@ class TasksTab(ScrollableFrame):
         if self.filter_status.get() in status_map:
             status_filter = status_map[self.filter_status.get()]
 
-        # پاک کردن جدول
-        for i in self.tree.get_children():
-            self.tree.delete(i)
+        # بازخوانی فهرست تسک‌ها در پس‌زمینه — UI قفل نمی‌شود
+        def _worker():
+            return tasks_module.list_tasks(
+                project_id=proj_filter,
+                assigned_to=user_filter,
+                status=status_filter,
+            )
 
-        rows = tasks_module.list_tasks(
-            project_id=proj_filter,
-            assigned_to=user_filter,
-            status=status_filter,
+        def _callback(rows):
+            self._render_rows(rows)
+
+        def _error_cb(exc):
+            messagebox.showerror("خطا", str(exc))
+
+        self.app.bg_processor.submit_io(
+            _worker, callback=_callback, error_callback=_error_cb
         )
 
+    def _render_rows(self, rows):
+        """رندر فهرست تسک‌ها در UI (فقط روی رشتهٔ اصلی)."""
         done_count = 0
+        table_rows = []
         for t in rows:
             if t["status"] == "done":
                 done_count += 1
@@ -185,22 +193,19 @@ class TasksTab(ScrollableFrame):
             prio_fa = tasks_module.PRIORITY_FA.get(t["priority"],
                                                      t["priority"])
             status_fa = tasks_module.STATUS_FA.get(t["status"], t["status"])
+            tags = ("done",) if t["status"] == "done" else ()
 
-            self.tree.insert("", "end", iid=str(t["id"]),
-                              values=(check, t["id"], t["title"],
-                                       t["project_name"] or "-",
-                                       t["assigned_to"] or "-",
-                                       prio_fa,
-                                       t["due_date"] or "-",
-                                       status_fa))
-
-        # رنگ‌بندی
-        for iid in self.tree.get_children():
-            vals = self.tree.item(iid, "values")
-            if vals[7] == "انجام شده":
-                self.tree.item(iid, tags=("done",))
-        self.tree.tag_configure("done",
-                                  foreground=C.COLOR_MUTED)
+            table_rows.append((
+                str(t["id"]),
+                (check, t["id"], t["title"],
+                 t["project_name"] or "-",
+                 t["assigned_to"] or "-",
+                 prio_fa,
+                 t["due_date"] or "-",
+                 status_fa),
+                tags,
+            ))
+        self.tree.set_rows(table_rows)
 
         self.summary_var.set(
             f"📊  مجموع: {len(rows)} تسک   |   انجام‌شده: {done_count}   "

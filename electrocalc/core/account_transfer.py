@@ -90,6 +90,60 @@ def import_account(path: str, passphrase: str) -> str:
     except Exception as exc:
         raise ValueError("فایل حساب نامعتبر است.") from exc
 
-    from electrocalc.core.lan_sync import LanSyncService
-    LanSyncService.apply_join_data(payload)
+    _apply_account_payload(payload)
     return payload["user"]["username"]
+
+
+def _apply_account_payload(payload) -> None:
+    """نوشتن کاربر و مجوزهای حساب منتقل‌شده در دیتابیس محلی."""
+    if not isinstance(payload, dict):
+        raise ValueError("داده منتقل‌شده معتبر نیست.")
+    user = payload.get("user")
+    if not isinstance(user, dict) or not user.get("username"):
+        raise ValueError("حساب کاربری در فایل وجود ندارد.")
+    conn = get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.cursor()
+        ucols = {
+            row[1] for row in cursor.execute("PRAGMA table_info(users)")
+        }
+        safe_user = {k: v for k, v in user.items() if k in ucols}
+        names = list(safe_user)
+        if "username" not in names or "password_hash" not in names:
+            raise ValueError("ساختار حساب کاربری ناقص است.")
+        cursor.execute(
+            f"INSERT OR REPLACE INTO users ({', '.join(names)}) "
+            f"VALUES ({', '.join('?' for _ in names)})",
+            [safe_user[n] for n in names],
+        )
+        username = safe_user["username"]
+        pcols = {
+            row[1]
+            for row in cursor.execute(
+                "PRAGMA table_info(user_permissions)"
+            )
+        }
+        cursor.execute(
+            "DELETE FROM user_permissions WHERE username = ?",
+            (username,),
+        )
+        for perm in payload.get("permissions") or []:
+            if not isinstance(perm, dict):
+                continue
+            row = {k: v for k, v in perm.items() if k in pcols}
+            if "username" not in row or "permission_key" not in row:
+                continue
+            row["username"] = username
+            names = list(row)
+            cursor.execute(
+                f"INSERT INTO user_permissions ({', '.join(names)}) "
+                f"VALUES ({', '.join('?' for _ in names)})",
+                [row[n] for n in names],
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()

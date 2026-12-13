@@ -17,6 +17,8 @@
 
 from dataclasses import dataclass
 
+from electrocalc.core.cache_manager import cached_calculation
+
 
 @dataclass
 class StarResult:
@@ -34,6 +36,7 @@ class DeltaResult:
     r_ca: float
 
 
+@cached_calculation()
 def star_to_delta(r_a: float, r_b: float, r_c: float) -> DeltaResult:
     """تبدیل آرایش ستاره به مثلث."""
     if r_a <= 0 or r_b <= 0 or r_c <= 0:
@@ -48,6 +51,7 @@ def star_to_delta(r_a: float, r_b: float, r_c: float) -> DeltaResult:
     return DeltaResult(r_ab=r_ab, r_bc=r_bc, r_ca=r_ca)
 
 
+@cached_calculation()
 def delta_to_star(r_ab: float, r_bc: float, r_ca: float) -> StarResult:
     """تبدیل آرایش مثلث به ستاره."""
     if r_ab <= 0 or r_bc <= 0 or r_ca <= 0:

@@ -112,9 +112,23 @@ class AuditTab(ScrollableFrame):
                     action = k
                     break
 
-        logs = audit_module.list_logs(search, username, action)
+        def _worker():
+            return (audit_module.list_logs(search, username, action),
+                    audit_module.count_logs())
 
-        # پاک کردن جدول
+        def _callback(result):
+            logs, total = result
+            self._render_logs(logs, total)
+
+        def _error_cb(exc):
+            messagebox.showerror("خطا", str(exc))
+
+        self.app.bg_processor.submit_io(
+            _worker, callback=_callback, error_callback=_error_cb
+        )
+
+    def _render_logs(self, logs, total):
+        """رندر لاگ‌ها در UI (فقط روی رشتهٔ اصلی)."""
         for i in self.tree.get_children():
             self.tree.delete(i)
 
@@ -137,7 +151,6 @@ class AuditTab(ScrollableFrame):
                                        log["description"] or "-"))
 
         # خلاصه
-        total = audit_module.count_logs()
         self.summary_var.set(
             f"📊  نمایش: {len(logs)} رکورد   |   مجموع کل: {total}")
 

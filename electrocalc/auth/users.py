@@ -13,6 +13,8 @@ from electrocalc.auth import catalog, permissions
 from electrocalc.data.database import get_connection
 
 _BCRYPT_PREFIXES = ("$2a$", "$2b$", "$2y$")
+_PBKDF2_PREFIX = "pbkdf2_sha256"
+_PBKDF2_MAX_ROUNDS = 2_000_000
 _USERNAME_RE = re.compile(r"^[^\s]{3,64}$")
 _PLATFORM_COLUMNS = {
     "windows": "platform_windows",
@@ -29,8 +31,25 @@ def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
 
 
+def _verify_pbkdf2_sha256(password: str, stored_hash: str) -> bool:
+    """بررسی هش قدیمی pbkdf2_sha256$<rounds>$<salt_hex>$<digest_hex>."""
+    try:
+        _, rounds_text, salt_hex, digest_hex = stored_hash.split("$", 3)
+        rounds = int(rounds_text)
+        if rounds <= 0 or rounds > _PBKDF2_MAX_ROUNDS:
+            return False
+        salt = bytes.fromhex(salt_hex)
+        expected = bytes.fromhex(digest_hex)
+        actual = hashlib.pbkdf2_hmac(
+            "sha256", password.encode("utf-8"), salt, rounds
+        )
+        return hmac.compare_digest(actual, expected)
+    except (ValueError, TypeError):
+        return False
+
+
 def verify_password(stored_hash: str, password: str) -> bool:
-    """بررسی رمز؛ هش‌های قدیمی SHA-256 هم برای مهاجرت پذیرفته می‌شوند."""
+    """بررسی رمز؛ هش‌های قدیمی PBKDF2 و SHA-256 برای مهاجرت پذیرفته می‌شوند."""
     if not stored_hash:
         return False
     if stored_hash.startswith(_BCRYPT_PREFIXES):
@@ -39,6 +58,8 @@ def verify_password(stored_hash: str, password: str) -> bool:
                                   stored_hash.encode("utf-8"))
         except (ValueError, TypeError):
             return False
+    if stored_hash.startswith(f"{_PBKDF2_PREFIX}$"):
+        return _verify_pbkdf2_sha256(password, stored_hash)
     legacy = hashlib.sha256(password.encode("utf-8")).hexdigest()
     return hmac.compare_digest(stored_hash, legacy)
 

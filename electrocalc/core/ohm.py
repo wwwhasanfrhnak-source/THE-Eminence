@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+from electrocalc.core.cache_manager import cached_calculation
+
 
 @dataclass
 class OhmResult:
@@ -11,6 +13,7 @@ class OhmResult:
     resistance: float | None = None
 
 
+@cached_calculation()
 def calc_voltage(current: float, resistance: float) -> float:
     """V = I × R"""
     if current < 0 or resistance < 0:
@@ -18,6 +21,7 @@ def calc_voltage(current: float, resistance: float) -> float:
     return current * resistance
 
 
+@cached_calculation()
 def calc_current(voltage: float, resistance: float) -> float:
     """I = V / R"""
     if resistance == 0:
@@ -27,6 +31,7 @@ def calc_current(voltage: float, resistance: float) -> float:
     return voltage / resistance
 
 
+@cached_calculation()
 def calc_resistance(voltage: float, current: float) -> float:
     """R = V / I"""
     if current == 0:

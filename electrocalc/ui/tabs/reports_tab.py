@@ -12,6 +12,7 @@ from electrocalc.core import projects as proj
 from electrocalc.ui.design_system import fit_dialog, icon_button, pill_button
 from electrocalc.ui.premium_components import PageHeader, harmonize_dialog
 from electrocalc.ui.scrollable_frame import ScrollableFrame
+from electrocalc.ui.virtual_treeview import VirtualTreeview
 
 
 class ReportsTab(ScrollableFrame):
@@ -78,16 +79,10 @@ class ReportsTab(ScrollableFrame):
         status_combo.pack(side="left")
         status_combo.bind("<<ComboboxSelected>>", lambda e: self.refresh())
 
-        # جدول
+        # جدول — نمایش مجازی برای گزارش‌های زیاد
         cols = ("id", "project", "author", "date", "title", "hours", "status")
-        self.tree = ttk.Treeview(parent, columns=cols, show="headings", height=12)
-        self.tree.heading("id", text="ID")
-        self.tree.heading("project", text="پروژه")
-        self.tree.heading("author", text="مهندس")
-        self.tree.heading("date", text="تاریخ")
-        self.tree.heading("title", text="عنوان")
-        self.tree.heading("hours", text="ساعت")
-        self.tree.heading("status", text="وضعیت")
+        headings = ["ID", "پروژه", "مهندس", "تاریخ", "عنوان", "ساعت", "وضعیت"]
+        self.tree = VirtualTreeview(parent, columns=cols, headings=headings)
 
         self.tree.column("id", width=45, anchor="center")
         self.tree.column("project", width=140)
@@ -100,8 +95,7 @@ class ReportsTab(ScrollableFrame):
         self.tree.pack(fill="both", expand=True)
 
     def refresh(self):
-        for item in self.tree.get_children():
-            self.tree.delete(item)
+        """پرس‌وجو گزارش‌ها در پس‌زمینه اجرا می‌شود."""
         search = self.search_var.get().strip()
 
         status_filter = None
@@ -115,19 +109,34 @@ class ReportsTab(ScrollableFrame):
         if not self._can_see_all() and self.app.current_user:
             author_filter = self.app.current_user["username"]
 
-        for r in rp.list_reports(search, author_filter, status_filter):
-            status_fa = rp.STATUS_FA.get(r["status"], r["status"])
-            self.tree.insert("", "end", values=(
-                r["id"], r["project_name"] or "-", r["author"],
-                r["report_date"] or "-", r["title"],
-                f"{r['hours']:.1f}", status_fa))
+        def _worker():
+            return rp.list_reports(search, author_filter, status_filter)
+
+        def _callback(rows):
+            table_rows = []
+            for r in rows:
+                status_fa = rp.STATUS_FA.get(r["status"], r["status"])
+                table_rows.append((
+                    str(r["id"]),
+                    (r["id"], r["project_name"] or "-", r["author"],
+                     r["report_date"] or "-", r["title"],
+                     f"{r['hours']:.1f}", status_fa),
+                ))
+            self.tree.set_rows(table_rows)
+
+        def _error_cb(exc):
+            print(f"خطا در بازخوانی گزارش‌ها: {exc}")
+
+        self.app.bg_processor.submit_io(
+            _worker, callback=_callback, error_callback=_error_cb
+        )
 
     def _selected_id(self):
         sel = self.tree.selection()
         if not sel:
             messagebox.showwarning("هشدار", "اول یک گزارش را انتخاب کنید.")
             return None
-        return int(self.tree.item(sel[0], "values")[0])
+        return int(sel[0])
 
     def _new(self):
         if not self._can("reports.create"):
@@ -198,8 +207,7 @@ class ReportsTab(ScrollableFrame):
         headers = ["پروژه", "مهندس", "تاریخ", "عنوان", "ساعت", "وضعیت"]
 
         rows = []
-        for item in self.tree.get_children():
-            vals = self.tree.item(item, "values")
+        for vals in self.tree.iter_values():
             # vals: (id, project, author, date, title, hours, status)
             rows.append((
                 vals[1],  # project

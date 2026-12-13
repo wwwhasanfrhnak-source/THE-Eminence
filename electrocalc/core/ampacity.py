@@ -1,5 +1,7 @@
 """جریان مجاز کابل (بر اساس IEC 60364 - تقریبی)."""
 
+from electrocalc.core.cache_manager import cached_calculation
+
 # جدول جریان مجاز برای مس (آمپر)
 # کلید: سطح مقطع mm² ، مقدار: جریان مجاز (A) در نصب داخل لوله
 COPPER_AMPACITY = {
@@ -18,6 +20,7 @@ COPPER_AMPACITY = {
 }
 
 
+@cached_calculation()
 def get_ampacity(cross_section: float) -> float:
     """جریان مجاز کابل مسی — کوچک‌ترین سطح استاندارد بزرگ‌تر یا مساوی."""
     if cross_section <= 0:
@@ -34,6 +37,7 @@ def get_ampacity(cross_section: float) -> float:
     return COPPER_AMPACITY[sizes[-1]]
 
 
+@cached_calculation()
 def max_power(cross_section: float, voltage: float,
               cos_phi: float = 1.0, three_phase: bool = False) -> float:
     """حداکثر توان قابل انتقال (وات)."""

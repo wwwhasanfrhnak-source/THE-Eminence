@@ -3,6 +3,8 @@
 import math
 from dataclasses import dataclass
 
+from electrocalc.core.cache_manager import cached_calculation
+
 
 # فرکانس شبکه
 DEFAULT_FREQ = 50  # Hz
@@ -40,6 +42,7 @@ class StarterResult:
     starting_torque_percent: float
 
 
+@cached_calculation()
 def calculate_sync_speed(frequency: float, poles: int,
                           actual_rpm: float = None) -> SyncSpeedResult:
     """
@@ -77,6 +80,7 @@ def calculate_sync_speed(frequency: float, poles: int,
     )
 
 
+@cached_calculation()
 def calc_starting_current(nominal_current: float,
                            starter_type: str = "DOL") -> StarterResult:
     """
@@ -115,6 +119,7 @@ def calc_starting_current(nominal_current: float,
     )
 
 
+@cached_calculation()
 def suggest_poles(frequency: float, target_rpm: float):
     """پیشنهاد تعداد قطب برای رسیدن به دور مشخص."""
     if frequency <= 0 or target_rpm <= 0:

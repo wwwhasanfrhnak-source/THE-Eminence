@@ -3,6 +3,8 @@
 import math
 from dataclasses import dataclass
 
+from electrocalc.core.cache_manager import cached_calculation
+
 # مقاومت ویژه مس و آلومینیوم (Ω·mm²/m)
 RHO_COPPER = 0.0175
 RHO_ALUMINUM = 0.028
@@ -15,6 +17,7 @@ class VoltageDropResult:
     end_voltage: float     # ولتاژ انتهای خط
 
 
+@cached_calculation()
 def calc_voltage_drop(
     voltage: float,
     current: float,
